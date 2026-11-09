@@ -4,3 +4,5 @@ python-embed/
 build/
 dist/
 *.spec.bak
+*.spec
+.vscode/
