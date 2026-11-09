@@ -36,7 +36,7 @@ def run_firewall(action: str, log: Callable[[str], None]) -> bool:
 
     if result.returncode == 0:
         if action == "add":
-            log("GUI firewall rules installed for 192.168.77.2 → 192.168.77.1 (UDP 53, TCP 80).")
+            log("GUI firewall rules installed (UDP 53, TCP 80).")
         else:
             log("GUI firewall rules removed.")
         return True

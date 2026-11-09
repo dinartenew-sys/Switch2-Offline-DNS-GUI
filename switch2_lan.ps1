@@ -574,6 +574,7 @@ function Invoke-LanAction {
                 return 36
             }
             try { $key.DeleteValue($id) } catch { Write-Detail $_; return 39 }
+            if ($saved.Mode -eq 'dhcp') { return (Invoke-AdapterRenew $adapter) }
             return 0
         }
 
