@@ -194,7 +194,7 @@ class DiagnosticUDPServer(ClientRestriction, socketserver.ThreadingUDPServer):
 class DiagnosticTCPServer(ClientRestriction, socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
-    request_queue_size = 4
+    request_queue_size = 32
 
 
 class Responders:
