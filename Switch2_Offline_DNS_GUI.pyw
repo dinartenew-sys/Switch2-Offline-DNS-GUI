@@ -98,6 +98,7 @@ class SwitchGui:
         # line) - both reset at the start of each server run.
         self.blocked_dns = {}
         self.wired_test_times = {}
+        self.log_line_count = 0
 
         self.log_path, self.log_file = self._open_session_log()
 
@@ -443,16 +444,18 @@ class SwitchGui:
             view.insert("end", f"{stamp}  ", "time")
             tag = "console" if line.startswith((f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:")) else ()
             view.insert("end", f"{line}\n", tag)
-        excess = int(view.index("end-1c").split(".")[0]) - 600
+            self.log_line_count += 1
+        excess = self.log_line_count - 600
         if excess > 0:
             view.delete("1.0", f"{excess + 1}.0")
+            self.log_line_count = 600
         view.configure(state="disabled")
         if at_end:
             view.see("end")
         if self.log_file is not None:
             try:
-                for stamp, line in lines:
-                    self.log_file.write(f"{stamp}  {line}\n")
+                content = "".join(f"{stamp}  {line}\n" for stamp, line in lines)
+                self.log_file.write(content)
                 self.log_file.flush()
             except OSError:
                 pass
@@ -461,6 +464,7 @@ class SwitchGui:
         self.log_view.configure(state="normal")
         self.log_view.delete("1.0", "end")
         self.log_view.configure(state="disabled")
+        self.log_line_count = 0
 
     def copy_log(self):
         text = self.log_view.get("1.0", "end-1c")
