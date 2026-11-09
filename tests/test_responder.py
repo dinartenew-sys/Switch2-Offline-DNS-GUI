@@ -3,6 +3,7 @@ free high ports, so they need no Switch, no admin rights, and no network changes
 
 Run from the app folder:  python -m unittest discover -s tests
 """
+import ipaddress
 import socket
 import struct
 import sys
@@ -15,6 +16,7 @@ from switch2_offline_dns_http import SWITCH1_HOST, SWITCH2_HOST, Responders, dns
 from switch2_self_test import run_checks  # noqa: E402
 
 HOSTS = frozenset({SWITCH2_HOST})
+TEST_IP_PACKED = ipaddress.IPv4Address('192.168.77.1').packed
 
 
 def query(name, qtype=1, txid=b'\x12\x34'):
@@ -34,7 +36,7 @@ class DnsReplyTests(unittest.TestCase):
         self.assertEqual((name, qtype, qclass), (SWITCH2_HOST, 1, 1))
 
     def test_switch2_a_record(self):
-        reply, name, qtype, valid = dns_reply(query(SWITCH2_HOST), '192.168.77.1', HOSTS)
+        reply, name, qtype, valid = dns_reply(query(SWITCH2_HOST), TEST_IP_PACKED, HOSTS)
         self.assertTrue(valid)
         self.assertEqual(reply[:2], b'\x12\x34')
         flags, _qd, an = struct.unpack_from('!HHH', reply, 2)
@@ -42,19 +44,19 @@ class DnsReplyTests(unittest.TestCase):
         self.assertEqual(reply[-4:], socket.inet_aton('192.168.77.1'))
 
     def test_aaaa_for_test_host_is_nodata(self):
-        reply, *_ = dns_reply(query(SWITCH2_HOST, qtype=28), '192.168.77.1', HOSTS)
+        reply, *_ = dns_reply(query(SWITCH2_HOST, qtype=28), TEST_IP_PACKED, HOSTS)
         flags, _qd, an = struct.unpack_from('!HHH', reply, 2)
         self.assertEqual((flags & 0xf, an), (0, 0))
 
     def test_other_names_are_nxdomain(self):
-        reply, _name, _qtype, valid = dns_reply(query('example.com'), '192.168.77.1', HOSTS)
+        reply, _name, _qtype, valid = dns_reply(query('example.com'), TEST_IP_PACKED, HOSTS)
         flags, _qd, an = struct.unpack_from('!HHH', reply, 2)
         self.assertFalse(valid)
         self.assertEqual((flags & 0xf, an), (3, 0))
 
     def test_switch1_host_only_when_enabled(self):
-        self.assertFalse(dns_reply(query(SWITCH1_HOST), '192.168.77.1', HOSTS)[3])
-        self.assertTrue(dns_reply(query(SWITCH1_HOST), '192.168.77.1', HOSTS | {SWITCH1_HOST})[3])
+        self.assertFalse(dns_reply(query(SWITCH1_HOST), TEST_IP_PACKED, HOSTS)[3])
+        self.assertTrue(dns_reply(query(SWITCH1_HOST), TEST_IP_PACKED, HOSTS | {SWITCH1_HOST})[3])
 
     def test_malformed_packets_rejected(self):
         bad = [
@@ -68,7 +70,7 @@ class DnsReplyTests(unittest.TestCase):
         for packet in bad:
             with self.subTest(packet=packet):
                 with self.assertRaises((ValueError, struct.error)):
-                    dns_reply(packet, '192.168.77.1', HOSTS)
+                    dns_reply(packet, TEST_IP_PACKED, HOSTS)
 
 
 class LiveLoopbackTests(unittest.TestCase):

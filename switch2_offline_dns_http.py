@@ -5,7 +5,6 @@ Designed for isolated direct Ethernet: PC 192.168.77.1 -> Switch 192.168.77.2.
 No upstream DNS forwarding, no outgoing network calls, no internet access required.
 This is NOT an official Nintendo or 90DNS application.
 """
-import argparse
 import ipaddress
 import socket
 import socketserver
@@ -57,7 +56,7 @@ def parse_question(data):
     return '.'.join(labels), qtype, qclass, data[12:i + 4]
 
 
-def dns_reply(data, bind_ip, test_hosts):
+def dns_reply(data, bind_ip_packed, test_hosts):
     hostname, qtype, qclass, question = parse_question(data)
     # Never look up or forward external DNS records. We answer only the
     # configured connectivity-check address(es); all other names fail locally.
@@ -65,8 +64,7 @@ def dns_reply(data, bind_ip, test_hosts):
     flags = 0x8180 if valid else 0x8183  # Response, recursion available, NXDOMAIN on others
     answer = b''
     if valid and qtype == 1 and qclass == 1:  # IPv4 A record
-        answer = (b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 0, 4)
-                  + ipaddress.IPv4Address(bind_ip).packed)
+        answer = b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 0, 4) + bind_ip_packed
     header = data[:2] + struct.pack('!HHHHH', flags, 1, int(bool(answer)), 0, 0)
     return header + question + answer, hostname, qtype, valid
 
@@ -75,7 +73,7 @@ class DNSHandler(socketserver.BaseRequestHandler):
     def handle(self):
         data, sock = self.request
         try:
-            response, name, qtype, recognized = dns_reply(data, self.server.bind_ip, self.server.test_hosts)
+            response, name, qtype, recognized = dns_reply(data, self.server.bind_ip_packed, self.server.test_hosts)
         except (ValueError, UnicodeDecodeError, struct.error) as exc:
             self.server.log(f'DNS ignored malformed request: {exc}')
             return
@@ -107,15 +105,17 @@ class ClientRestriction:
         return self.allowed_client_ips is None or client_address[0] in self.allowed_client_ips
 
 
-class DNSServer(ClientRestriction, socketserver.ThreadingUDPServer):
-    daemon_threads = True
-    test_hosts = frozenset({SWITCH2_HOST})
-    on_blocked = None
-
+class ExclusiveAddressServer:
     def server_bind(self):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+
+class DNSServer(ExclusiveAddressServer, ClientRestriction, socketserver.ThreadingUDPServer):
+    daemon_threads = True
+    test_hosts = frozenset({SWITCH2_HOST})
+    on_blocked = None
 
 
 class WebHandler(BaseHTTPRequestHandler):
@@ -182,13 +182,8 @@ class DiagnosticTCPHandler(socketserver.BaseRequestHandler):
         # No data is read or written; the base server closes the socket once handle() returns.
 
 
-class DiagnosticUDPServer(ClientRestriction, socketserver.ThreadingUDPServer):
+class DiagnosticUDPServer(ExclusiveAddressServer, ClientRestriction, socketserver.ThreadingUDPServer):
     daemon_threads = True
-
-    def server_bind(self):
-        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
 
 
 class DiagnosticTCPServer(ClientRestriction, socketserver.ThreadingTCPServer):
@@ -210,6 +205,7 @@ class Responders:
             self.dns.server_close()
             raise
         self.dns.bind_ip = host
+        self.dns.bind_ip_packed = ipaddress.IPv4Address(host).packed
         self.dns.seen_unanswered = set()
         self.dns.on_blocked = on_blocked
         for server in (self.dns, self.http):
@@ -258,6 +254,7 @@ class Responders:
 
 
 def main():
+    import argparse
     parser = argparse.ArgumentParser(description='Switch 2 local-only DNS + HTTP test responder')
     parser.add_argument('--host', default='192.168.77.1', help='Local Windows Ethernet IPv4')
     parser.add_argument('--dns-port', type=int, default=53)

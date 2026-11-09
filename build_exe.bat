@@ -5,6 +5,7 @@ setlocal
 cd /d "%~dp0"
 python -m unittest discover -s tests || (echo Tests failed - not building. & exit /b 1)
 python -m PyInstaller --noconfirm --clean --onefile --windowed ^
+    --optimize 2 ^
     --name Switch2_Offline_DNS_GUI ^
     --icon "%~dp0app_icon.ico" ^
     --add-data "%~dp0app_icon.ico;." ^
