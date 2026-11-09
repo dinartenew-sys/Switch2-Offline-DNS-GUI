@@ -28,7 +28,6 @@ from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
 from switch2_preflight import check_ethernet, read_lan_ipv4, run_preflight
 from switch2_self_test import run_checks
-from switch2_dashboard import Dashboard
 from switch2_log_utils import LogExporter, LogBuffer
 
 
@@ -268,7 +267,7 @@ class SwitchGui:
         header_content = tk.Frame(header_bar, bg="#0D0F14", padx=14, pady=10)
         header_content.pack(fill="both", expand=True)
         label(header_content, "✓ Pre-flight Check", size=13, weight="bold",
-              bg="#0D0F14", fg=ACCENT).pack(anchor="w", side="left")
+              bg=LOG_BG, fg=ACCENT).pack(anchor="w", side="left")
         self.setup_button = button(header_content, "Refresh", self.refresh_setup)
         self.setup_button.pack(side="right")
 
@@ -681,9 +680,6 @@ class SwitchGui:
             badge, color = SETUP_STATES.get(state, SETUP_STATES["unknown"])
             status.configure(text=badge, fg=color)
             detail.configure(text=message)
-        # Update dashboard indicators
-        if hasattr(self, 'dashboard'):
-            self.dashboard.update_all_indicators(results)
 
     def open_lan_settings(self):
         self.lan_dialog = LanSettingsDialog(
@@ -1080,7 +1076,6 @@ if __name__ == "__main__":
     if os.name == "nt":
         try:
             # Own taskbar identity, so Windows shows this app's icon rather than Python's.
-            import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Switch2OfflineDnsGui")
         except (AttributeError, OSError):
             pass

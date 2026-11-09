@@ -6,20 +6,12 @@ from tkinter import ttk
 from switch2_adapter import run_adapter_action
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
-from switch2_theme_enhanced import get_theme
+from switch2_theme_enhanced import (
+    ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, TEXT, get_color, get_theme,
+)
 
 
 RENEW_TEXT = "Renew Ethernet IPv4"
-
-BG = "#101722"
-PANEL = "#192432"
-LOG_BG = "#0D1520"
-TEXT = "#F0F4F8"
-MUTED = "#B0BED0"
-ACCENT = "#66E0CA"
-BORDER = "#33465A"
-AMBER = "#F8D08C"
-RED = "#FFABAB"
 
 
 def label(parent, text, *, bg=PANEL, fg=TEXT, size=10, weight="normal", **kwargs):
@@ -32,8 +24,8 @@ def label(parent, text, *, bg=PANEL, fg=TEXT, size=10, weight="normal", **kwargs
 def button(parent, text, command, *, primary=False):
     return tk.Button(
         parent, text=text, command=command, font=("Segoe UI", 10, "bold"),
-        bg=ACCENT if primary else "#26364A", fg=LOG_BG if primary else TEXT,
-        activebackground="#A2F4E5" if primary else "#3A5068",
+        bg=ACCENT if primary else get_color("button"), fg=LOG_BG if primary else TEXT,
+        activebackground="#A2F4E5" if primary else get_color("button_active"),
         activeforeground=LOG_BG if primary else TEXT, disabledforeground="#77879A",
         relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
         highlightcolor=ACCENT, padx=13, pady=7, cursor="hand2"
@@ -302,7 +294,7 @@ class AdvancedSettingsDialog:
         # Update button text
         theme_mode_text = f"Dark mode ({'ON' if theme.mode == 'dark' else 'OFF'})"
         self.theme_button.configure(text=theme_mode_text)
-        self.gui.log(f"Theme changed to {theme.mode} mode.")
+        self.gui.log(f"Theme changed to {theme.mode} mode. Restart the app to apply it.")
 
     def dismiss(self):
         self.gui.advanced_dialog = None

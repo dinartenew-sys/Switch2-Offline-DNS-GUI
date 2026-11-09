@@ -1,22 +1,23 @@
 """Enhanced theme system with dark/light mode and improved color palette."""
 
-import tkinter as tk
 from pathlib import Path
 import json
 
 # Enhanced color palette - modern, accessible
 COLORS_DARK = {
-    "bg": "#0F1419",           # Main background (darker)
-    "panel": "#1A2331",        # Panel background
-    "log_bg": "#0D0F14",       # Log background (near-black)
-    "text": "#F0F4F8",         # Primary text (light)
-    "text_secondary": "#B0BED0", # Secondary text (muted)
-    "border": "#2A3D52",       # Borders
-    "success": "#4ADE80",      # Green (success)
-    "warning": "#FBBF24",      # Amber (warning)
-    "error": "#F87171",        # Red (error)
-    "info": "#60A5FA",         # Blue (info)
-    "accent": "#66E0CA",       # Teal (accent)
+    "bg": "#101722",
+    "panel": "#192432",
+    "log_bg": "#0D1520",
+    "text": "#F0F4F8",
+    "text_secondary": "#B0BED0",
+    "border": "#33465A",
+    "success": "#4ADE80",
+    "warning": "#F8D08C",
+    "error": "#FFABAB",
+    "info": "#60A5FA",
+    "accent": "#66E0CA",
+    "button": "#26364A",
+    "button_active": "#3A5068",
 }
 
 COLORS_LIGHT = {
@@ -31,6 +32,8 @@ COLORS_LIGHT = {
     "error": "#EF4444",
     "info": "#3B82F6",
     "accent": "#14B8A6",
+    "button": "#E2E8F0",
+    "button_active": "#CBD5E1",
 }
 
 class Theme:

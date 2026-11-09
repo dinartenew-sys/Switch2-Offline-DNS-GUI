@@ -3,7 +3,6 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from datetime import datetime
-from pathlib import Path
 
 
 class LogColorizer:
@@ -97,7 +96,7 @@ class LogExporter:
 
                     writer.writerow([timestamp, msg_type, message])
             return True
-        except Exception as e:
+        except Exception:
             return False
 
     @staticmethod
@@ -107,7 +106,7 @@ class LogExporter:
             with open(filepath, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines))
             return True
-        except Exception as e:
+        except Exception:
             return False
 
     @staticmethod
