@@ -247,6 +247,24 @@ files, or use a distribution that already bundles them) so that
 python-embed\pythonw.exe exists. The launcher uses it automatically
 whenever it is present, before it looks for a system install at all.
 
+Single-file .exe (no Python needed)
+------------------------------------
+build_exe.bat runs the tests below and then builds
+dist\Switch2_Offline_DNS_GUI.exe with PyInstaller
+(python -m pip install pyinstaller first). Copy that one file to any
+Windows PC and double-click it - the PowerShell helpers are bundled inside.
+
+Developer tests
+---------------
+From this folder run:
+
+  python -m unittest discover -s tests
+
+The tests start the DNS/HTTP responder on 127.0.0.1 with free high ports,
+so they need no Switch 2, no administrator rights, and change nothing on
+Windows. The dialogs live in switch2_dialogs.py; the main window stays in
+Switch2_Offline_DNS_GUI.pyw.
+
 This experimental responder answers locally and never forwards DNS.
 The GUI accepts requests from the Switch IP and the PC's local address.
 The PC self-test checks the listeners on Windows. The console's wired
