@@ -1,0 +1,103 @@
+"""Offline tests for the LAN and firewall helpers. The Windows helper scripts are
+replaced with fakes, so no adapter, firewall rule, or UAC prompt is touched.
+
+Run from the app folder:  python -m unittest discover -s tests
+"""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from switch2_firewall import run_firewall  # noqa: E402
+from switch2_lan import list_lan_adapters, run_lan  # noqa: E402
+
+WINDOWS = os.name == "nt"
+ADAPTER_ID = "243E8649-DD75-47EB-9DDE-43F543302F3F"
+OTHER_ID = "75D0D78A-28CD-43A3-82DC-5E8218A02315"
+
+
+def helper_result(returncode, stderr=""):
+    return SimpleNamespace(returncode=returncode, stderr=stderr)
+
+
+class LanTests(unittest.TestCase):
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_restore_conflict_runs_cleanup_then_retries_restore(self):
+        results = [helper_result(36), helper_result(0), helper_result(0)]
+        actions = []
+
+        def fake_helper(script, *args, **kwargs):
+            actions.append(args[1])
+            return results.pop(0)
+
+        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
+            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
+
+        self.assertEqual(outcome, "ready")
+        self.assertEqual(actions, ["restore", "cleanup", "restore"])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_restore_conflict_stops_when_cleanup_fails(self):
+        results = [helper_result(36), helper_result(36)]
+        actions = []
+
+        def fake_helper(script, *args, **kwargs):
+            actions.append(args[1])
+            return results.pop(0)
+
+        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
+            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
+
+        self.assertEqual(outcome, "failed")
+        self.assertEqual(actions, ["restore", "cleanup"])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_apply_pending_activation_is_reported_as_pending(self):
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(40)):
+            self.assertEqual(run_lan("apply", ADAPTER_ID, lambda line: None), "pending")
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_renew_success_is_ready(self):
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(0)):
+            self.assertEqual(run_lan("renew", ADAPTER_ID, lambda line: None), "ready")
+
+    def test_unknown_lan_action_is_rejected(self):
+        with self.assertRaises(ValueError):
+            run_lan("reboot", ADAPTER_ID, lambda line: None)
+
+    @unittest.skipUnless(WINDOWS, "adapter listing reads Windows adapters")
+    def test_adapter_list_puts_up_adapters_first_then_by_name(self):
+        rows = [
+            {"id": OTHER_ID, "name": "Wired B", "status": "Down"},
+            {"id": ADAPTER_ID, "name": "Ethernet", "status": "Up"},
+        ]
+        completed = SimpleNamespace(stdout=json.dumps(rows))
+        with mock.patch("switch2_lan.subprocess.run", return_value=completed), \
+                mock.patch("switch2_lan._has_backup", return_value=False):
+            adapters = list_lan_adapters()
+
+        self.assertEqual([adapter.name for adapter in adapters], ["Ethernet", "Wired B"])
+        self.assertEqual(adapters[0].id, ADAPTER_ID.lower())
+        self.assertFalse(adapters[0].has_backup)
+
+
+class FirewallTests(unittest.TestCase):
+    def test_unknown_firewall_action_is_rejected(self):
+        with self.assertRaises(ValueError):
+            run_firewall("open", lambda line: None)
+
+    @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
+    def test_add_reports_success(self):
+        messages = []
+        with mock.patch("switch2_firewall.run_helper", return_value=helper_result(0)):
+            self.assertTrue(run_firewall("add", messages.append))
+        self.assertEqual(messages[-1], "GUI firewall rules installed (UDP 53, TCP 80).")
+
+
+if __name__ == "__main__":
+    unittest.main()
