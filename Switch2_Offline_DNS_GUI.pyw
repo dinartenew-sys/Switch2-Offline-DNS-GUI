@@ -232,14 +232,6 @@ class SwitchGui:
         )
         self.wired_summary.pack(anchor="w", pady=(8, 0))
 
-        blocked_section = tk.Frame(panel, bg=PANEL)
-        blocked_section.pack(fill="x", pady=(10, 0))
-        label(blocked_section, "Other DNS queries seen", size=9, weight="bold", fg=MUTED).pack(anchor="w")
-        self.blocked_rows = tk.Frame(blocked_section, bg=PANEL)
-        self.blocked_rows.pack(fill="x", anchor="w", pady=(2, 0))
-        self.blocked_empty = label(blocked_section, "None yet.", fg=MUTED, size=9)
-        self.blocked_empty.pack(anchor="w")
-
     def build_activity(self, left):
         activity = tk.Frame(left, bg=PANEL, padx=13, pady=11)
         activity.grid(row=1, column=0, sticky="nsew")
@@ -779,29 +771,25 @@ class SwitchGui:
         entry["count"] += 1
         entry["last_seen"] = stamp
         entry["outcome"] = outcome
-        self.refresh_blocked_dns_panel()
 
-    def refresh_blocked_dns_panel(self):
-        for child in self.blocked_rows.winfo_children():
-            child.destroy()
+    def log_blocked_dns_summary(self):
+        """Write the session's unanswered DNS names, with repeat counts, to the Activity log.
+
+        The responder already logs each name the first time it is seen; this
+        adds how often the console retried each one, without a line per retry.
+        """
         if not self.blocked_dns:
-            self.blocked_empty.configure(text="None yet.")
-            self.blocked_empty.pack(anchor="w")
             return
-        self.blocked_empty.pack_forget()
-        entries = sorted(self.blocked_dns.values(), key=lambda entry: entry["last_seen"], reverse=True)
-        shown, rest = entries[:6], entries[6:]
-        for entry in shown:
+        entries = sorted(self.blocked_dns.values(), key=lambda entry: entry["count"], reverse=True)
+        total = sum(entry["count"] for entry in entries)
+        names = len({entry["hostname"] for entry in entries})
+        self.log(f"Other DNS queries this session: {names} name(s), {total} request(s), none answered.")
+        for entry in entries:
             qtype_name = DNS_QTYPE_NAMES.get(entry["qtype"], f"type {entry['qtype']}")
             plural = "" if entry["count"] == 1 else "s"
-            label(
-                self.blocked_rows,
-                f"{entry['hostname']} ({qtype_name}) — {entry['count']} request{plural} blocked, "
-                f"last seen {entry['last_seen']}",
-                fg=MUTED, size=9,
-            ).pack(anchor="w")
-        if rest:
-            label(self.blocked_rows, f"+ {len(rest)} more", fg=MUTED, size=9).pack(anchor="w")
+            self.log(f"  {entry['hostname']} ({qtype_name}) - {entry['count']} request{plural}, "
+                     f"last {entry['last_seen']}")
+        self.blocked_dns = {}
 
     def start(self):
         self.status.configure(text="STARTING SERVER", fg=AMBER)
@@ -812,7 +800,6 @@ class SwitchGui:
         self.wired_test_times = {}
         self.wired_summary.configure(text="Waiting for the Switch 2's wired test.", fg=MUTED)
         self.blocked_dns = {}
-        self.refresh_blocked_dns_panel()
         session = self.session = object()
 
         def console_activity(protocol, client_ip, label=None):
@@ -862,6 +849,7 @@ class SwitchGui:
 
     def stop(self):
         self.status.configure(text="STOPPING SERVER", fg=AMBER)
+        self.log_blocked_dns_summary()
         self.session = None
         if self.test_cancel is not None:
             self.test_cancel.set()

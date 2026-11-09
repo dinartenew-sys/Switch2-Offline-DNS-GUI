@@ -8,7 +8,11 @@ installing Python" near the end of this file.
 
 What's new in v4.0
 -------------------
-- Version number updated to v4.0. No functional changes from v3.9.
+- Version number updated to v4.0.
+- The separate "Other DNS queries seen" box in Console activity is gone.
+  Those queries now live only in the Activity log, with a per-name count
+  added when you click Stop server. See "Other DNS queries seen" below.
+- Can be built as a single .exe that needs no Python (build_exe.bat).
 
 What's new in v3.9
 -------------------
@@ -179,13 +183,13 @@ Other DNS queries seen
 -----------------------
 While the server is running, any DNS name the Switch 2 asks for that
 this app does not answer - telemetry, update checks, anything other
-than the connection-test hostname - shows up under "Other DNS queries
-seen" in the Console activity panel. Each line is one hostname and
-query type (A, AAAA, and so on), with how many times it has been asked
-and when it was last seen, so a name the console retries repeatedly
-stays one line instead of filling the Activity log. The Activity log
-itself still records the first time each one appears. This list clears
-each time you click Start server.
+than the connection-test hostname - appears in the Activity log as
+"-> BLOCKED" the first time it is seen. Repeats of the same name are not
+logged again, so a name the console retries constantly cannot flood the
+log. When you click Stop server, the Activity log adds one summary line
+per name and query type (A, AAAA, and so on) with how many times it was
+asked and when it was last seen. The counts restart each time you click
+Start server.
 
 Advanced settings
 -----------------
