@@ -256,6 +256,7 @@ class AdvancedSettingsDialog:
         self.theme_button = button(theme_row, theme_mode_text, self.toggle_theme)
         self.theme_button.pack(side="left", padx=(10, 0))
 
+
         self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=470)
         self.feedback.pack(anchor="w", pady=(6, 8))
 

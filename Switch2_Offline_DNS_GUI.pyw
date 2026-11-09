@@ -1,11 +1,23 @@
 import os
 import queue
+import sys
 import tempfile
 import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
+import ctypes
+
+# Request admin privileges at startup
+def request_admin():
+    """Re-launch the script with admin privileges if not already running as admin."""
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        # Re-run the script with admin privileges
+        ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, " ".join(sys.argv), None, 1)
+        sys.exit()
+
+request_admin()
 
 from switch2_dialogs import (
     ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, RENEW_TEXT, TEXT,
@@ -105,7 +117,7 @@ class SwitchGui:
 
         self.log_path, self.log_file = self._open_session_log()
 
-        root.title("Switch 2 Offline DNS v4.0")
+        root.title("Switch 2 Offline DNS v4.0 [Admin]")
         icon = Path(__file__).with_name("app_icon.ico")
         if icon.exists():
             try:
@@ -200,9 +212,7 @@ class SwitchGui:
         left = tk.Frame(body, bg=BG)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         left.columnconfigure(0, weight=1)
-        left.rowconfigure(2, weight=1)
-        self.build_console(left)
-        self.build_dashboard(left)
+        left.rowconfigure(0, weight=1)
         self.build_activity(left)
         self.build_setup(body)
 
@@ -218,40 +228,9 @@ class SwitchGui:
         self.router_status.pack(side="left")
         self.renew_button = button(router_row, RENEW_TEXT, self.renew_ipv4)
 
-    def build_console(self, left):
-        panel = tk.Frame(left, bg=PANEL, padx=13, pady=10)
-        panel.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        label(panel, "Console activity", size=13, weight="bold").pack(anchor="w")
-        self.console_hint = label(panel, "Start the server to watch for the Switch 2.", fg=MUTED, size=9)
-        self.console_hint.pack(anchor="w", pady=(2, 7))
-        steps = tk.Frame(panel, bg=PANEL)
-        steps.pack(fill="x")
-        steps.columnconfigure((0, 1), weight=1, uniform="step")
-        self.console_steps = {}
-        for column, (protocol, name) in enumerate((("dns", "DNS"), ("http", "HTTP"))):
-            step = tk.Frame(steps, bg=LOG_BG, padx=10, pady=6)
-            step.grid(row=0, column=column, sticky="ew", padx=(0, 6) if column == 0 else (6, 0))
-            label(step, name, bg=LOG_BG, fg=ACCENT, size=9, weight="bold").pack(anchor="w")
-            status = label(step, "Waiting", bg=LOG_BG, fg=MUTED, size=9)
-            status.pack(anchor="w", pady=(2, 0))
-            self.console_steps[protocol] = status
-
-        # Fixed-position summary line with a text/color transition instead of
-        # show/hide, so the panel's height never jumps as the wired test
-        # progresses from nothing seen -> one half seen -> both confirmed.
-        self.wired_summary = label(
-            panel, "Waiting for the Switch 2's wired test.", fg=MUTED, size=9
-        )
-        self.wired_summary.pack(anchor="w", pady=(8, 0))
-
-    def build_dashboard(self, left):
-        """Build status dashboard widget."""
-        self.dashboard = Dashboard(left)
-        self.dashboard.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-
     def build_activity(self, left):
         activity = tk.Frame(left, bg=PANEL, padx=13, pady=11)
-        activity.grid(row=2, column=0, sticky="nsew")
+        activity.grid(row=0, column=0, sticky="nsew")
         activity.columnconfigure(0, weight=1)
         activity.rowconfigure(1, weight=1)
         activity_header = tk.Frame(activity, bg=PANEL)
@@ -276,43 +255,65 @@ class SwitchGui:
         self.log_view.tag_configure("console", foreground=ACCENT)
 
     def build_setup(self, body):
-        sidebar = tk.Frame(body, bg=PANEL, padx=14, pady=11)
+        sidebar = tk.Frame(body, bg=PANEL, padx=0, pady=0)
         sidebar.grid(row=0, column=1, sticky="nsew")
         sidebar.configure(width=354)
         sidebar.pack_propagate(False)
         self.build_firewall_controls(sidebar)
-        heading = tk.Frame(sidebar, bg=PANEL)
-        heading.pack(fill="x", pady=(0, 5))
-        label(heading, "Setup check", size=13, weight="bold").pack(side="left")
-        self.setup_button = button(heading, "Refresh", self.refresh_setup)
+
+        # Pre-flight check header with accent bar
+        header_bar = tk.Frame(sidebar, bg="#0D0F14", height=60)
+        header_bar.pack(fill="x", padx=0, pady=0)
+        header_bar.pack_propagate(False)
+        header_content = tk.Frame(header_bar, bg="#0D0F14", padx=14, pady=10)
+        header_content.pack(fill="both", expand=True)
+        label(header_content, "✓ Pre-flight Check", size=13, weight="bold",
+              bg="#0D0F14", fg=ACCENT).pack(anchor="w", side="left")
+        self.setup_button = button(header_content, "Refresh", self.refresh_setup)
         self.setup_button.pack(side="right")
-        self.diagnostics_button = button(heading, "Copy diagnostics", self.copy_diagnostics)
-        self.diagnostics_button.configure(font=("Segoe UI", 8, "bold"), padx=8, pady=3)
-        self.diagnostics_button.pack(side="right", padx=(0, 6))
-        self.current_ip = label(sidebar, "Current IP   Reading…", weight="bold", size=9)
+
+        # Setup info section
+        setup_panel = tk.Frame(sidebar, bg=PANEL, padx=14, pady=11)
+        setup_panel.pack(fill="both", expand=True)
+
+        self.current_ip = label(setup_panel, "Current IP   Reading…", weight="bold", size=9)
         self.current_ip.pack(anchor="w", pady=(0, 3))
-        label(sidebar, f"Test PC {self.host}   /   Switch 2 {self.switch_ip}",
+        label(setup_panel, f"Test PC {self.host}   /   Switch 2 {self.switch_ip}",
               fg=MUTED, size=9).pack(anchor="w")
         self.port_info_label = label(
-            sidebar, f"DNS UDP {self.dns_port}   /   HTTP TCP {self.http_port}", fg=MUTED, size=9
+            setup_panel, f"DNS UDP {self.dns_port}   /   HTTP TCP {self.http_port}", fg=MUTED, size=9
         )
-        self.port_info_label.pack(anchor="w", pady=(0, 7))
+        self.port_info_label.pack(anchor="w", pady=(0, 10))
+
+        # Verification checklist
+        checklist = tk.LabelFrame(
+            setup_panel, text="Verify before applying settings:", font=("Segoe UI", 10, "bold"),
+            bg=PANEL, fg=TEXT, bd=0, relief="flat", highlightthickness=1,
+            highlightbackground=BORDER, padx=10, pady=10
+        )
+        checklist.pack(fill="x", pady=(0, 10))
+
         self.setup_rows = {}
         for name in SETUP_ROWS:
-            row = tk.Frame(sidebar, bg=PANEL)
-            row.pack(fill="x", pady=(0, 5))
+            row = tk.Frame(checklist, bg=PANEL)
+            row.pack(fill="x", pady=(0, 8))
             line = tk.Frame(row, bg=PANEL)
             line.pack(fill="x")
-            label(line, name, weight="bold").pack(side="left")
-            state = label(line, "CHECKING", fg=MUTED, size=8, weight="bold")
+            label(line, name, weight="bold", size=10).pack(side="left")
+            state = label(line, "⊙ CHECKING", fg=MUTED, size=9, weight="bold")
             state.pack(side="right")
             if name == "Default routes":
                 self.manage_adapters_button = button(line, "Manage…", self.open_other_adapters)
                 self.manage_adapters_button.configure(font=("Segoe UI", 8, "bold"), padx=8, pady=2)
                 self.manage_adapters_button.pack(side="right", padx=(0, 6))
-            detail = label(row, "", fg=MUTED, size=9, wraplength=322)
-            detail.pack(anchor="w", pady=(1, 0))
+            detail = label(row, "", fg=MUTED, size=8, wraplength=305)
+            detail.pack(anchor="w", pady=(2, 0))
             self.setup_rows[name] = (state, detail)
+
+        # Diagnostics button at bottom
+        self.diagnostics_button = button(setup_panel, "Copy diagnostics", self.copy_diagnostics)
+        self.diagnostics_button.configure(font=("Segoe UI", 8, "bold"), padx=8, pady=3)
+        self.diagnostics_button.pack(anchor="w")
 
     def build_firewall_controls(self, sidebar):
         controls = tk.Frame(sidebar, bg=PANEL)
@@ -326,7 +327,7 @@ class SwitchGui:
         self.firewall_remove = button(actions, "Remove firewall rules", lambda: self.firewall("remove"))
         self.firewall_remove.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self.firewall_status = label(
-            controls, "Changes require administrator approval.", fg=MUTED, size=9, wraplength=322
+            controls, "Running with administrator privileges.", fg=ACCENT, size=9, wraplength=322
         )
         self.firewall_status.pack(anchor="w", pady=(6, 0))
 

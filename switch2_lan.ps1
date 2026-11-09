@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('apply', 'restore', 'renew')]
+    [ValidateSet('apply', 'restore', 'renew', 'cleanup')]
     [string]$Action,
     [Parameter(Mandatory)]
     [Guid]$AdapterId,
@@ -503,6 +503,38 @@ function Invoke-LanAction {
     catch {
         Write-Detail $_
         return 30
+    }
+    if ($Action -eq 'cleanup') {
+        try {
+            $index = $adapter.InterfaceIndex
+            Write-Detail "Force-resetting adapter to DHCP..."
+            Assert-SelectedAdapterIndex $index
+
+            # Remove all manual addresses
+            foreach ($store in @('ActiveStore', 'PersistentStore')) {
+                $addresses = Read-ExistingItems { Get-NetIPAddress -AddressFamily IPv4 -PolicyStore $store } | Where-Object {
+                    $_.InterfaceIndex -eq $index
+                }
+                foreach ($address in $addresses) {
+                    if ([string]$address.PrefixOrigin -in @('Manual', '1')) {
+                        Write-Detail "Removing $([string]$address.IPAddress)/$($address.PrefixLength)..."
+                        $null = Remove-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -IPAddress $address.IPAddress -PolicyStore $store -Confirm:$false -ErrorAction Stop
+                    }
+                }
+            }
+
+            Write-Detail "Setting adapter to DHCP..."
+            $null = Set-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4 -Dhcp Enabled -Confirm:$false -ErrorAction Stop
+
+            Write-Detail "Renewing DHCP address..."
+            Start-Sleep -Milliseconds 500
+            $result = Invoke-AdapterRenew $adapter
+            return $result
+        }
+        catch {
+            Write-Detail $_
+            return 36
+        }
     }
     if ($Action -eq 'renew') { return (Invoke-AdapterRenew $adapter) }
     $index = $adapter.InterfaceIndex
