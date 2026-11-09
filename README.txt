@@ -13,6 +13,11 @@ What's new in v4.0
   Those queries now live only in the Activity log, with a per-name count
   added when you click Stop server. See "Other DNS queries seen" below.
 - Can be built as a single .exe that needs no Python (build_exe.bat).
+- Restore previous settings also renews the Ethernet IPv4 address, so the
+  adapter returns to your router's network without a separate Renew step.
+- Advanced settings no longer has Logging or UI/Display options.
+- The Dark mode switch in Advanced settings takes effect the next time the
+  app starts.
 
 What's new in v3.9
 -------------------
@@ -139,12 +144,11 @@ you need to abort partway through.
 2. Click Start server, then Run PC self-test. The test verifies the
    Nintendo DNS answer, an unrelated domain being blocked, and the
    local HTTP response including its Nintendo header.
-3. On the Switch 2, run the wired connection test. The Console activity
-   panel shows when the app sees a Nintendo DNS request and sends the
-   HTTP reply to 192.168.77.2, and a summary line below the DNS/HTTP
-   boxes turns green and reads "Wired test confirmed" once both have
-   happened, with their times, so you can compare that against whatever
-   the Switch 2 itself reports. This is separate from the PC self-test.
+3. On the Switch 2, run the wired connection test. Once the app has seen
+   a Nintendo DNS request and sent the HTTP reply to 192.168.77.2, it
+   shows "Wired test confirmed" with both times, so you can compare that
+   against whatever the Switch 2 itself reports. This is separate from
+   the PC self-test.
 4. When finished, click Stop server and Remove firewall rules. The
    firewall buttons manage rules created by this GUI. If you used the
    original batch files, use their cleanup batch for those rules.
