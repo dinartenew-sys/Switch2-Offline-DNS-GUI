@@ -204,7 +204,24 @@ class AdvancedSettingsDialog:
 
     def __init__(self, root, gui):
         self.gui = gui
-        self.window, panel = open_dialog(root, "Advanced settings", self.dismiss)
+        self.window, main_panel = open_dialog(root, "Advanced settings", self.dismiss)
+
+        # Create scrollable frame for content
+        canvas = tk.Canvas(main_panel, bg=BG, highlightthickness=0, height=450)
+        scrollbar = tk.Scrollbar(main_panel, command=canvas.yview)
+        panel = tk.Frame(canvas, bg=BG)
+
+        panel.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=panel, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
         label(
             panel, "These only change this app's own local listeners. The Windows Firewall rules "
             "added by Add firewall rules stay fixed to UDP 53 and TCP 80 - if you change the ports "
@@ -256,6 +273,40 @@ class AdvancedSettingsDialog:
         self.theme_button = button(theme_row, theme_mode_text, self.toggle_theme)
         self.theme_button.pack(side="left", padx=(10, 0))
 
+        # Logging verbosity
+        logging_row = tk.Frame(panel, bg=BG)
+        logging_row.pack(fill="x", pady=(12, 0))
+        label(logging_row, "Logging", bg=BG, weight="bold").pack(side="left")
+        self.verbosity_var = tk.StringVar(value=gui.log_verbosity)
+        verbosity_menu = tk.OptionMenu(
+            logging_row, self.verbosity_var, "normal", "debug", "verbose",
+            activebackground=LOG_BG, activeforeground=TEXT, bg=PANEL, fg=TEXT, highlightthickness=0
+        )
+        verbosity_menu.configure(font=("Segoe UI", 9), padx=8)
+        verbosity_menu.pack(side="left", padx=(10, 0))
+
+        # UI/Display settings
+        ui_header = tk.Frame(panel, bg=BG)
+        ui_header.pack(fill="x", pady=(12, 0))
+        label(ui_header, "UI/Display", bg=BG, weight="bold").pack(side="left")
+
+        ui_row = tk.Frame(panel, bg=BG)
+        ui_row.pack(fill="x", pady=(4, 0))
+        label(ui_row, "Font size:", bg=BG, size=9).pack(side="left", padx=(0, 6))
+        self.ui_scale_var = tk.StringVar(value=gui.ui_scale)
+        ui_menu = tk.OptionMenu(
+            ui_row, self.ui_scale_var, "small", "normal", "large",
+            activebackground=LOG_BG, activeforeground=TEXT, bg=PANEL, fg=TEXT, highlightthickness=0
+        )
+        ui_menu.configure(font=("Segoe UI", 9), padx=6)
+        ui_menu.pack(side="left")
+
+        self.always_on_top_var = tk.BooleanVar(value=gui.always_on_top)
+        tk.Checkbutton(
+            panel, text="Keep window on top", variable=self.always_on_top_var,
+            bg=BG, fg=TEXT, selectcolor=LOG_BG, activebackground=BG, activeforeground=TEXT,
+            anchor="w", highlightthickness=0, font=("Segoe UI", 9)
+        ).pack(anchor="w", pady=(6, 0))
 
         self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=470)
         self.feedback.pack(anchor="w", pady=(6, 8))
@@ -292,6 +343,10 @@ class AdvancedSettingsDialog:
             self.gui.refresh_port_labels()
         self.gui.recognize_switch1 = self.switch1_var.get()
         self.gui.diagnostic_enabled = self.diagnostics_var.get()
+        self.gui.log_verbosity = self.verbosity_var.get()
+        self.gui.ui_scale = self.ui_scale_var.get()
+        self.gui.always_on_top = self.always_on_top_var.get()
+        self.gui.root.attributes("-topmost", self.gui.always_on_top)
         self.gui.log("Advanced settings applied.")
         self.dismiss()
 
