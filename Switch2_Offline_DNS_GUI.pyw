@@ -84,9 +84,6 @@ class SwitchGui:
         # these never touches Windows Firewall or the Ethernet adapter.
         self.recognize_switch1 = True
         self.diagnostic_enabled = True
-        self.log_verbosity = "normal"  # normal, debug, verbose
-        self.ui_scale = "normal"  # small, normal, large
-        self.always_on_top = False
         self.advanced_dialog = None
 
         # Setup-check results as last read, used to gate "Run full sequence"
@@ -416,25 +413,6 @@ class SwitchGui:
             )
 
     def log(self, line):
-        # Filter log messages based on verbosity level
-        line_lower = line.lower()
-
-        # Always show critical messages
-        always_show = any(x in line_lower for x in [
-            "error", "failed", "exception", "ready", "listening", "stopped",
-            "applied", "restored", "complete", "success", "pass", "pass ", "fix"
-        ])
-
-        # Debug level shows more details
-        if self.log_verbosity == "normal" and not always_show:
-            # Skip some verbose messages in normal mode
-            skip_patterns = [
-                "waiting for", "checking", "reading", "requesting", "detecting",
-                "processing", "analyzing", "verifying", "updating"
-            ]
-            if any(x in line_lower for x in skip_patterns):
-                return
-
         self.events.put(("log", (datetime.now().strftime("%H:%M:%S"), line)))
 
     def process_events(self):
