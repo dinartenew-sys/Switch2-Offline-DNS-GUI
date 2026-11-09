@@ -79,9 +79,9 @@ The firewall rule added by "Add firewall rules" is locked to UDP 53 / TCP 80. If
 - Keep commits focused; don't batch unrelated fixes
 
 ### Building
-- Use PyInstaller with `--onefile --windowed` flags
-- Include all `.py` modules and `switch2_lan.ps1` in `--add-data`
-- Don't commit the `.spec` file or `build/` and `dist/` directories (they're large)
+- Build with `build_exe.bat`. It runs the unit tests, then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon and README bundled. Don't run PyInstaller by hand; a manual run omits those files.
+- Output is `dist\Switch2_Offline_DNS_GUI.exe`. Close the running app before rebuilding, or the exe is locked.
+- Don't commit `.spec`, `build/`, or `dist/`; they're gitignored.
 
 ### No destructive shortcuts
 - Don't force-push or rewrite history without good reason
