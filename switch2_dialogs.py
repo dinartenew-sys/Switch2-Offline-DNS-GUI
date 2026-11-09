@@ -39,6 +39,30 @@ def button(parent, text, command, *, primary=False):
     )
 
 
+def open_dialog(root, title, on_close):
+    """Create a themed modal window with its heading; returns (window, content panel)."""
+    window = tk.Toplevel(root)
+    window.title(title)
+    window.configure(bg=BG)
+    window.transient(root)
+    window.resizable(False, False)
+    window.protocol("WM_DELETE_WINDOW", on_close)
+    window.bind("<Escape>", lambda event: on_close())
+    panel = tk.Frame(window, bg=BG, padx=20, pady=16)
+    panel.pack(fill="both", expand=True)
+    label(panel, title, bg=BG, size=19, weight="bold").pack(anchor="w")
+    return window, panel
+
+
+def show_dialog(window, root):
+    """Centre a finished dialog over the main window and make it modal."""
+    window.update_idletasks()
+    x = root.winfo_rootx() + max(0, (root.winfo_width() - window.winfo_reqwidth()) // 2)
+    y = root.winfo_rooty() + max(0, (root.winfo_height() - window.winfo_reqheight()) // 3)
+    window.geometry(f"+{x}+{y}")
+    window.grab_set()
+
+
 class LanSettingsDialog:
     def __init__(self, root, refresh, change, dismiss, renew):
         self.adapters = ()
@@ -46,17 +70,7 @@ class LanSettingsDialog:
         self.attempted_change = False
         self.error_text = ""
         self.change = change
-        self.window = tk.Toplevel(root)
-        self.window.title("CIVSWITCH LAN settings")
-        self.window.configure(bg=BG)
-        self.window.transient(root)
-        self.window.resizable(False, False)
-        self.window.protocol("WM_DELETE_WINDOW", dismiss)
-        self.window.bind("<Escape>", lambda event: dismiss())
-
-        panel = tk.Frame(self.window, bg=BG, padx=20, pady=16)
-        panel.pack(fill="both", expand=True)
-        label(panel, "CIVSWITCH LAN settings", bg=BG, size=19, weight="bold").pack(anchor="w")
+        self.window, panel = open_dialog(root, "CIVSWITCH LAN settings", dismiss)
         label(
             panel, "Connect the Ethernet adapter directly to the Switch 2 dock first. "
             "Applying the profile can disconnect the selected adapter from its current network.",
@@ -99,11 +113,7 @@ class LanSettingsDialog:
         self.restore.pack(side="left")
         self.done = button(actions, "Close", dismiss)
         self.done.pack(side="right")
-        self.window.update_idletasks()
-        x = root.winfo_rootx() + max(0, (root.winfo_width() - self.window.winfo_reqwidth()) // 2)
-        y = root.winfo_rooty() + max(0, (root.winfo_height() - self.window.winfo_reqheight()) // 3)
-        self.window.geometry(f"+{x}+{y}")
-        self.window.grab_set()
+        show_dialog(self.window, root)
 
     def selected(self):
         index = self.choice.current()
@@ -193,17 +203,7 @@ class AdvancedSettingsDialog:
 
     def __init__(self, root, gui):
         self.gui = gui
-        self.window = tk.Toplevel(root)
-        self.window.title("Advanced settings")
-        self.window.configure(bg=BG)
-        self.window.transient(root)
-        self.window.resizable(False, False)
-        self.window.protocol("WM_DELETE_WINDOW", self.dismiss)
-        self.window.bind("<Escape>", lambda event: self.dismiss())
-
-        panel = tk.Frame(self.window, bg=BG, padx=20, pady=16)
-        panel.pack(fill="both", expand=True)
-        label(panel, "Advanced settings", bg=BG, size=19, weight="bold").pack(anchor="w")
+        self.window, panel = open_dialog(root, "Advanced settings", self.dismiss)
         label(
             panel, "These only change this app's own local listeners. The Windows Firewall rules "
             "added by Add firewall rules stay fixed to UDP 53 and TCP 80 - if you change the ports "
@@ -254,11 +254,7 @@ class AdvancedSettingsDialog:
         button(actions, "Apply", self.apply, primary=True).pack(side="left", padx=(0, 7))
         button(actions, "Close", self.dismiss).pack(side="right")
 
-        self.window.update_idletasks()
-        x = root.winfo_rootx() + max(0, (root.winfo_width() - self.window.winfo_reqwidth()) // 2)
-        y = root.winfo_rooty() + max(0, (root.winfo_height() - self.window.winfo_reqheight()) // 3)
-        self.window.geometry(f"+{x}+{y}")
-        self.window.grab_set()
+        show_dialog(self.window, root)
 
     def apply(self):
         if self.gui.responders is None:
@@ -305,17 +301,7 @@ class OtherAdaptersDialog:
         self.gui = gui
         self.busy = False
         self.pending_toggle = None
-        self.window = tk.Toplevel(root)
-        self.window.title("Other network adapters")
-        self.window.configure(bg=BG)
-        self.window.transient(root)
-        self.window.resizable(False, False)
-        self.window.protocol("WM_DELETE_WINDOW", self.dismiss)
-        self.window.bind("<Escape>", lambda event: self.dismiss())
-
-        panel = tk.Frame(self.window, bg=BG, padx=20, pady=16)
-        panel.pack(fill="both", expand=True)
-        label(panel, "Other network adapters", bg=BG, size=19, weight="bold").pack(anchor="w")
+        self.window, panel = open_dialog(root, "Other network adapters", self.dismiss)
         label(
             panel, "Adapters other than the one connected to the Switch 2 dock that currently have "
             "their own default route - typically Wi-Fi or a VPN. Disabling one here only turns off "
@@ -341,11 +327,7 @@ class OtherAdaptersDialog:
         self.refresh_button.pack(side="left")
         button(actions, "Close", self.dismiss).pack(side="right")
 
-        self.window.update_idletasks()
-        x = root.winfo_rootx() + max(0, (root.winfo_width() - self.window.winfo_reqwidth()) // 2)
-        y = root.winfo_rooty() + max(0, (root.winfo_height() - self.window.winfo_reqheight()) // 3)
-        self.window.geometry(f"+{x}+{y}")
-        self.window.grab_set()
+        show_dialog(self.window, root)
         self.show_undo_section()
 
     def set_busy(self, busy):

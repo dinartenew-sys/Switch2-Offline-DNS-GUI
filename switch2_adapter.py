@@ -8,29 +8,20 @@ independent check, even if the caller's own list were somehow stale.
 """
 
 import os
-import subprocess
 from collections.abc import Callable
-from pathlib import Path
 from uuid import UUID
+
+from switch2_helper import elevation_errors, run_helper
 
 
 ERRORS = {
-    10: "Adapter request cancelled at the Windows administrator prompt.",
-    11: "Windows could not open the administrator prompt for the adapter request.",
-    12: "Windows did not grant administrator rights for the adapter request.",
+    **elevation_errors("adapter request"),
     60: "Windows could not find the selected network adapter. Refresh and try again.",
     61: "Windows could not change the adapter's state.",
     64: "Another adapter operation is in progress. Wait for it to finish, then try again.",
     65: "Refused: the selected adapter currently holds the Switch 2 profile address.",
     66: "The adapter helper failed unexpectedly.",
 }
-
-
-def _powershell() -> Path:
-    return (
-        Path(os.environ.get("SystemRoot", r"C:\Windows"))
-        / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    )
 
 
 def run_adapter_action(action: str, adapter_id: str, log: Callable[[str], None]) -> bool:
@@ -48,16 +39,8 @@ def run_adapter_action(action: str, adapter_id: str, log: Callable[[str], None])
         return False
 
     log(f"Waiting for Windows administrator approval to {action} the adapter\u2026")
-    helper = Path(__file__).with_suffix(".ps1")
     try:
-        result = subprocess.run(
-            [str(_powershell()), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", str(helper), "-Action", action, "-AdapterId", adapter_id],
-            creationflags=subprocess.CREATE_NO_WINDOW,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id)
     except OSError as error:
         log(f"Could not start the adapter helper: {error}")
         return False

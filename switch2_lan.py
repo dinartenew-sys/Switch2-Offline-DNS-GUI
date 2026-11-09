@@ -7,9 +7,10 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 from uuid import UUID
+
+from switch2_helper import elevation_errors, powershell_exe, run_helper
 
 
 ADAPTERS_SCRIPT = r"""
@@ -49,9 +50,7 @@ ConvertTo-Json -InputObject @($adapters | Where-Object { $null -ne $_ }) -Compre
 
 
 ERRORS = {
-    10: "LAN request cancelled at the Windows administrator prompt.",
-    11: "Windows could not open the administrator prompt for the LAN request.",
-    12: "Windows did not grant administrator rights for the LAN request.",
+    **elevation_errors("LAN request"),
     30: "Windows could not find the selected physical Ethernet adapter. Refresh the adapter list.",
     31: "The adapter uses IPv4 settings the app cannot safely save or verify. Windows settings were left as they were.",
     32: "The saved adapter settings could not be accessed or verified.",
@@ -83,13 +82,6 @@ class LanAdapter:
     has_backup: bool | None
 
 
-def _powershell() -> Path:
-    return (
-        Path(os.environ.get("SystemRoot", r"C:\Windows"))
-        / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    )
-
-
 def _has_backup(adapter_id: str) -> bool | None:
     import winreg
 
@@ -112,7 +104,7 @@ def list_lan_adapters() -> tuple[LanAdapter, ...]:
         return ()
     try:
         result = subprocess.run(
-            [str(_powershell()), "-NoLogo", "-NoProfile", "-NonInteractive",
+            [str(powershell_exe()), "-NoLogo", "-NoProfile", "-NonInteractive",
              "-Command", ADAPTERS_SCRIPT],
             capture_output=True,
             encoding="utf-8",
@@ -148,16 +140,8 @@ def run_lan(action: str, adapter_id: str, log: Callable[[str], None]) -> LanStat
         "Waiting for Windows administrator approval to renew Ethernet IPv4…"
         if action == "renew" else "Waiting for Windows administrator approval for the LAN request…"
     )
-    helper = Path(__file__).with_suffix(".ps1")
     try:
-        result = subprocess.run(
-            [str(_powershell()), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", str(helper), "-Action", action, "-AdapterId", adapter_id],
-            creationflags=subprocess.CREATE_NO_WINDOW,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id)
     except OSError as error:
         log(f"Could not start the LAN helper: {error}")
         return "failed"
