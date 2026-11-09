@@ -1,0 +1,101 @@
+"""Offline tests for the DNS/HTTP responder. They bind only to 127.0.0.1 on
+free high ports, so they need no Switch, no admin rights, and no network changes.
+
+Run from the app folder:  python -m unittest discover -s tests
+"""
+import socket
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from switch2_offline_dns_http import SWITCH1_HOST, SWITCH2_HOST, Responders, dns_reply, parse_question  # noqa: E402
+from switch2_self_test import run_checks  # noqa: E402
+
+HOSTS = frozenset({SWITCH2_HOST})
+
+
+def query(name, qtype=1, txid=b'\x12\x34'):
+    question = b''.join(bytes([len(p)]) + p for p in name.encode('ascii').split(b'.'))
+    return txid + struct.pack('!HHHHH', 0x0100, 1, 0, 0, 0) + question + b'\x00' + struct.pack('!HH', qtype, 1)
+
+
+def free_port(kind):
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+class DnsReplyTests(unittest.TestCase):
+    def test_parse_question_lowercases(self):
+        name, qtype, qclass, _ = parse_question(query('CTEST.P01.Ctest.SRV.nintendo.NET'))
+        self.assertEqual((name, qtype, qclass), (SWITCH2_HOST, 1, 1))
+
+    def test_switch2_a_record(self):
+        reply, name, qtype, valid = dns_reply(query(SWITCH2_HOST), '192.168.77.1', HOSTS)
+        self.assertTrue(valid)
+        self.assertEqual(reply[:2], b'\x12\x34')
+        flags, _qd, an = struct.unpack_from('!HHH', reply, 2)
+        self.assertEqual((flags & 0xf, an), (0, 1))
+        self.assertEqual(reply[-4:], socket.inet_aton('192.168.77.1'))
+
+    def test_aaaa_for_test_host_is_nodata(self):
+        reply, *_ = dns_reply(query(SWITCH2_HOST, qtype=28), '192.168.77.1', HOSTS)
+        flags, _qd, an = struct.unpack_from('!HHH', reply, 2)
+        self.assertEqual((flags & 0xf, an), (0, 0))
+
+    def test_other_names_are_nxdomain(self):
+        reply, _name, _qtype, valid = dns_reply(query('example.com'), '192.168.77.1', HOSTS)
+        flags, _qd, an = struct.unpack_from('!HHH', reply, 2)
+        self.assertFalse(valid)
+        self.assertEqual((flags & 0xf, an), (3, 0))
+
+    def test_switch1_host_only_when_enabled(self):
+        self.assertFalse(dns_reply(query(SWITCH1_HOST), '192.168.77.1', HOSTS)[3])
+        self.assertTrue(dns_reply(query(SWITCH1_HOST), '192.168.77.1', HOSTS | {SWITCH1_HOST})[3])
+
+    def test_malformed_packets_rejected(self):
+        bad = [
+            b'',
+            b'\x00' * 16,
+            query(SWITCH2_HOST)[:20],                       # truncated label
+            query(SWITCH2_HOST)[:-2],                       # missing qclass
+            query(SWITCH2_HOST)[:4] + b'\x00\x02' + query(SWITCH2_HOST)[6:],  # two questions
+            query(SWITCH2_HOST)[:12] + b'\xc0\x0c' + b'\x00' * 4,             # compression pointer
+        ]
+        for packet in bad:
+            with self.subTest(packet=packet):
+                with self.assertRaises((ValueError, struct.error)):
+                    dns_reply(packet, '192.168.77.1', HOSTS)
+
+
+class LiveLoopbackTests(unittest.TestCase):
+    def test_self_test_passes_against_running_responder(self):
+        dns_port, http_port = free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_STREAM)
+        lines = []
+        responders = Responders('127.0.0.1', dns_port, http_port, lines.append, diagnostic_ports=())
+        responders.start()
+        try:
+            self.assertTrue(run_checks('127.0.0.1', dns_port, http_port, lines.append), '\n'.join(lines))
+        finally:
+            responders.close()
+
+    def test_client_restriction_ignores_other_ips(self):
+        dns_port, http_port = free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_STREAM)
+        responders = Responders('127.0.0.1', dns_port, http_port, lambda line: None,
+                                allowed_client_ips={'192.168.77.2'}, diagnostic_ports=())
+        responders.start()
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(0.5)
+                s.sendto(query(SWITCH2_HOST), ('127.0.0.1', dns_port))
+                with self.assertRaises(socket.timeout):
+                    s.recv(512)
+        finally:
+            responders.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

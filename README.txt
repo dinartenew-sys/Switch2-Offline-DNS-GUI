@@ -1,0 +1,253 @@
+SWITCH 2 OFFLINE DNS GUI V4.0 FOR WINDOWS
+========================================
+
+Extract the entire folder and double-click Open_Switch2_GUI.bat.
+The app uses the Windows Python 3 installation with Tkinter, or a
+portable copy of Python if you have set one up - see "Running without
+installing Python" near the end of this file.
+
+What's new in v4.0
+-------------------
+- Version number updated to v4.0. No functional changes from v3.9.
+
+What's new in v3.9
+-------------------
+- Other DNS queries seen: the Console activity panel now groups every
+  DNS name the Switch 2 asked for that was not answered - one line per
+  hostname and query type, with a running count and the time it was last
+  seen - instead of a growing wall of repeated lines in the Activity log.
+  See "Other DNS queries seen" below.
+- Wired test summary: a single line in Console activity now states when
+  the Switch's own DNS request arrived and when the HTTP reply was sent,
+  and turns green once both have happened, so you have one place to
+  compare against what the Switch 2 itself reports. See "Run the test".
+- Controls row regrouped (Start/Stop/self-test, then LAN/sequence/
+  advanced settings) and the window made a little taller so the new
+  Console activity sections have room without crowding anything else.
+
+What's new in v3.8
+-------------------
+- Run full sequence: one button that adds the firewall rules, starts the
+  server, and runs the PC self-test in order. See "Run the test" below.
+- Other network adapters: the Default routes check can now list Wi-Fi,
+  VPN, or other adapters that still have their own default route, with a
+  Disable button for each, and a matching Enable button for anything this
+  tool has disabled during the current run. See "Other network adapters".
+- Advanced settings: optionally also recognize the original Nintendo
+  Switch's connection-test hostname, and a listen-only check on a couple
+  of extra ports (NTP 123, HTTPS 443) that only confirms nothing besides
+  the DNS/HTTP connection test reaches this PC - neither ever changes
+  Windows Firewall. See "Advanced settings".
+- A session log file, a Copy log button, and a clear "All clear" message
+  once the server is stopped, the firewall rules are removed, and the
+  Ethernet profile is restored. See "Activity log and session file".
+- Copy diagnostics: one button next to Setup check's Refresh that copies
+  the current IP and gateway, the firewall and Setup check status, the
+  last Apply/Restore result, and recent activity in one report - useful
+  when a Restore is stuck or the router gateway never shows up. See
+  "Copy diagnostics" below.
+
+Before starting
+---------------
+Connect the PC directly to the Switch 2 dock over Ethernet. Disconnect
+Wi-Fi, VPN, and other internet routes. Keep Windows Internet Connection
+Sharing and network bridging off.
+
+The Setup check reads your Ethernet address and link, default routes,
+and this app's firewall rules. Click Refresh after changing settings.
+Current IP shows the wired adapter's current Windows IPv4 address.
+Test PC shows the address used for the Switch 2 connection test.
+If Windows restricts a check, the app reports its status as Unknown.
+Use the direct cable and confirm sharing and bridging are off before
+starting.
+
+Other network adapters
+-----------------------
+If Default routes shows a warning, click Manage next to that row. The
+dialog lists adapters other than the one connected to the Switch 2 dock
+that currently have their own default route - usually Wi-Fi or a VPN -
+each with a Disable button. This never touches the Switch 2 adapter; the
+helper also refuses to act on whichever adapter currently holds
+192.168.77.1, even if the list were somehow out of date.
+
+Anything this tool disables during the current run appears in a second
+list in the same dialog with an Enable button, so a mistaken click is
+never a dead end. Once re-enabled it drops out of that list, the same as
+any adapter normally does once it is Up. If the app is closed and reopened,
+use Windows Settings > Network & internet, or ncpa.cpl, to re-enable an
+adapter from an earlier run.
+
+Apply the Windows Ethernet settings
+-----------------------------------
+If an earlier version left Apply disabled and shows a saved backup,
+click Restore previous settings first. After the restore completes,
+you can apply the profile in the same window. On a direct cable a
+DHCP adapter can display a 169.254.x.x address until you apply the profile.
+
+1. With the server stopped, click CIVSWITCH LAN settings in the GUI.
+2. Choose the PC Ethernet adapter connected directly to the dock.
+3. Click Apply CIVSWITCH LAN settings and approve the Windows prompt.
+   The app saves the selected adapter's previous IPv4 settings first.
+4. Close the LAN settings window and check Ethernet and Default routes
+   in the refreshed Setup check.
+
+If the profile is saved and Windows is still activating the address,
+leave the dock connected and awake, then click Refresh in Setup check.
+Start server also checks that Windows reports the address as usable.
+The previous settings stay available in the LAN settings window while
+activation is pending.
+
+The profile sets the following on the selected Windows adapter.
+
+  IPv4         192.168.77.1
+  Subnet mask  255.255.255.0
+  Gateway      blank
+  IPv4 DNS     blank
+
+Applying can disconnect that adapter from its current network. Keep
+the direct cable, Wi-Fi, VPN and sharing arrangements described above.
+The console's wired settings are entered on the Switch 2.
+The app supports DHCP and simple static IPv4 configurations. If it cannot
+verify a restorable configuration, it reports the issue before applying.
+If Windows reports an error or pending status, the dialog shows the first
+diagnostic line. Copy error or Copy status copies the full message.
+
+Switch 2 wired settings
+-----------------------
+  IPv4         192.168.77.2
+  Subnet mask  255.255.255.0
+  Gateway      192.168.77.1
+  Primary DNS  192.168.77.1
+
+Run the test
+------------
+Once Ethernet shows OK in the Setup check, Run full sequence does steps
+1 and 2 below for you, in order, and stops on the first one that does not
+succeed. It never touches CIVSWITCH LAN settings - that stays a manual,
+per-adapter choice. The button is disabled until the Ethernet check
+passes, and Start server, Run PC self-test, CIVSWITCH LAN settings, and
+the firewall buttons are locked while it runs; Stop server still works if
+you need to abort partway through.
+
+1. Click Add firewall rules and approve the Windows administrator prompt.
+   The two rules allow traffic from 192.168.77.2 to 192.168.77.1 on
+   UDP port 53 and TCP port 80.
+2. Click Start server, then Run PC self-test. The test verifies the
+   Nintendo DNS answer, an unrelated domain being blocked, and the
+   local HTTP response including its Nintendo header.
+3. On the Switch 2, run the wired connection test. The Console activity
+   panel shows when the app sees a Nintendo DNS request and sends the
+   HTTP reply to 192.168.77.2, and a summary line below the DNS/HTTP
+   boxes turns green and reads "Wired test confirmed" once both have
+   happened, with their times, so you can compare that against whatever
+   the Switch 2 itself reports. This is separate from the PC self-test.
+4. When finished, click Stop server and Remove firewall rules. The
+   firewall buttons manage rules created by this GUI. If you used the
+   original batch files, use their cleanup batch for those rules.
+5. Open CIVSWITCH LAN settings, choose the same adapter, and click
+   Restore previous settings. Approve the Windows prompt, then reconnect
+   your usual network. The saved settings are available after reopening
+   the app. If a restored static address is still pending, reconnect the
+   original link and retry Restore to confirm it and clear the backup.
+
+After a successful Restore, the app shows Waiting for router IPv4 while
+Windows obtains an address and gateway. You can close the LAN settings
+window and watch the status at the bottom of the main window.
+Once the cable is back in your router, click Renew Ethernet IPv4 if
+Windows is still waiting, and approve the Windows prompt. It requests
+a lease for the restored Ethernet adapter when it is connected and
+set to automatic IPv4. The button
+disappears when Windows reports the router IPv4 address and gateway.
+The app checks for about three minutes. Click Refresh to check again later.
+
+When the backup used DHCP with no manually configured DNS servers,
+Restore also tells Windows to use the router's IPv4 DNS. After you
+reconnect the router, allow Windows to obtain its lease. If you already
+restored with v3.3 and your Ethernet adapter uses automatic DNS, you can
+reset its IPv4 DNS in an administrator Command Prompt:
+
+  netsh interface ipv4 set dnsservers name="Ethernet" source=dhcp
+
+Use the adapter's actual name if it differs.
+
+Stop server closes the listeners during a PC self-test or while a
+firewall action is pending. If a Windows administrator prompt is covering
+the app, dismiss it to return to the controls. Firewall rules persist
+until removed using the button.
+
+Other DNS queries seen
+-----------------------
+While the server is running, any DNS name the Switch 2 asks for that
+this app does not answer - telemetry, update checks, anything other
+than the connection-test hostname - shows up under "Other DNS queries
+seen" in the Console activity panel. Each line is one hostname and
+query type (A, AAAA, and so on), with how many times it has been asked
+and when it was last seen, so a name the console retries repeatedly
+stays one line instead of filling the Activity log. The Activity log
+itself still records the first time each one appears. This list clears
+each time you click Start server.
+
+Advanced settings
+-----------------
+Click Advanced settings… in the controls row for two local-only options
+that take effect the next time the server starts:
+
+- Also recognize the original Nintendo Switch's connection-test hostname
+  (ctest.cdn.nintendo.net) alongside the Switch 2's. This is on by default.
+- Watch extra ports (NTP 123, HTTPS 443) that never answer anything -
+  they only log that something reached them, so you can see for yourself
+  that nothing besides the DNS/HTTP connection test leaves this PC. A
+  port already used by a Windows service is skipped and logged; it never
+  stops the real DNS/HTTP listeners from starting.
+
+The DNS and HTTP listener ports can also be changed here while the server
+is stopped, but the firewall rules added by Add firewall rules stay fixed
+to UDP 53 and TCP 80 regardless - only change the listener ports if you
+are managing your own firewall rule instead of using the GUI's.
+
+Activity log and session file
+------------------------------
+Copy log copies everything currently shown in the Activity log to the
+clipboard. Every session also writes its own timestamped log file under:
+
+  %LOCALAPPDATA%\Switch2OfflineDnsGui\logs
+
+The app keeps the most recent 20 session files and deletes older ones
+automatically. A line near the top of the Activity log on each launch
+shows that session's file path.
+
+Once the server is stopped, no GUI firewall rule is installed, and the
+Ethernet profile is no longer applied, the app shows "All clear" above
+the connection-test line at the bottom of the window - a quick way to
+confirm nothing is left running before you reconnect your usual network.
+
+Copy diagnostics
+----------------
+Click Copy diagnostics, next to Refresh above the Setup check list, to
+copy a single troubleshooting report to the clipboard: the current IP
+and gateway, the adapter's name and link state, the Firewall check and
+Setup check results, the result of the last Apply or Restore (including
+its full detail text, the same text Copy error / Copy status would give
+you), and the most recent lines from the Activity log.
+
+It reads only what the app already knows at that moment - clicking it
+does not re-check anything on Windows, so it is instant and reflects
+whatever is currently shown elsewhere in the window. This is the
+fastest way to capture the state of a stuck Restore or a missing router
+gateway, whether for your own notes or to paste when asking for help.
+
+Running without installing Python
+----------------------------------
+Open_Switch2_GUI.bat normally looks for a system install of Python 3
+with Tkinter. If you would rather carry a self-contained copy with the
+app, create a folder named python-embed next to Open_Switch2_GUI.bat and
+put a Python runtime in it that includes Tkinter (the official embeddable
+package does not include Tkinter by itself - you would copy in its Tcl/Tk
+files, or use a distribution that already bundles them) so that
+python-embed\pythonw.exe exists. The launcher uses it automatically
+whenever it is present, before it looks for a system install at all.
+
+This experimental responder answers locally and never forwards DNS.
+The GUI accepts requests from the Switch IP and the PC's local address.
+The PC self-test checks the listeners on Windows. The console's wired
+connection test determines whether the Switch 2 accepts the setup.

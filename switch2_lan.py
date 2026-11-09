@@ -1,0 +1,178 @@
+"""Discover wired adapters and request selected Windows IPv4 changes."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+from uuid import UUID
+
+
+ADAPTERS_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+# NCF_PHYSICAL marks the network device drivers that bind physical hardware.
+$physical = @{}
+$canReadPhysical = $true
+try {
+    $adapterClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+    foreach ($key in Get-ChildItem -LiteralPath $adapterClass) {
+        if ($key.PSChildName -notmatch '^\d{4}$') { continue }
+        $driver = Get-ItemProperty -LiteralPath $key.PSPath
+        if ($driver.NetCfgInstanceId -and ($driver.Characteristics -band 4)) {
+            $physical[([guid]$driver.NetCfgInstanceId).ToString('D')] = $true
+        }
+    }
+}
+catch { $canReadPhysical = $false }
+
+$wiredTypes = 'Ethernet', 'Ethernet3Megabit', 'FastEthernetT', 'FastEthernetFx', 'GigabitEthernet'
+$adapters = foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    if ([string]$adapter.NetworkInterfaceType -notin $wiredTypes) { continue }
+    $id = [guid]::Empty
+    if (-not [guid]::TryParse($adapter.Id, [ref]$id)) { continue }
+    $adapterId = $id.ToString('D')
+    if ($canReadPhysical -and -not $physical.ContainsKey($adapterId)) { continue }
+    [pscustomobject]@{
+        id = $adapterId
+        name = $adapter.Name
+        status = [string]$adapter.OperationalStatus
+    }
+}
+ConvertTo-Json -InputObject @($adapters | Where-Object { $null -ne $_ }) -Compress
+"""
+
+
+ERRORS = {
+    10: "LAN request cancelled at the Windows administrator prompt.",
+    11: "Windows could not open the administrator prompt for the LAN request.",
+    12: "Windows did not grant administrator rights for the LAN request.",
+    30: "Windows could not find the selected physical Ethernet adapter. Refresh the adapter list.",
+    31: "The adapter uses IPv4 settings the app cannot safely save or verify. Windows settings were left as they were.",
+    32: "The saved adapter settings could not be accessed or verified.",
+    33: "A backup already exists for this adapter. Restore the saved settings before applying again.",
+    34: "Applying the LAN settings failed. The previous IPv4 settings were restored.",
+    35: "Applying the LAN settings failed and rollback was incomplete. Use Restore previous settings to retry.",
+    36: "Windows could not restore the IPv4 settings. The backup is still available for another attempt.",
+    37: "Another LAN operation is in progress. Wait for it to finish, then try again.",
+    38: "Another adapter already has 192.168.77.1. Review the adapters before trying again.",
+    39: "Windows changed the IPv4 settings, but the app could not remove the previous-settings backup.",
+    50: "Windows could not prepare the restored Ethernet adapter for IPv4 renewal.",
+    51: "Windows could not renew Ethernet IPv4.",
+    52: "Windows timed out while renewing Ethernet IPv4.",
+}
+
+PENDING = {
+    ("apply", 40): "CIVSWITCH LAN settings were saved. Waiting for Windows to activate 192.168.77.1/24.",
+    ("restore", 41): "Previous IPv4 settings were saved. Retry Restore previous settings after the adapter reconnects.",
+}
+
+LanStatus = Literal["ready", "pending", "failed"]
+
+
+@dataclass(frozen=True)
+class LanAdapter:
+    id: str
+    name: str
+    status: str
+    has_backup: bool | None
+
+
+def _powershell() -> Path:
+    return (
+        Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    )
+
+
+def _has_backup(adapter_id: str) -> bool | None:
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\CivSwitchLan", 0,
+            winreg.KEY_QUERY_VALUE | winreg.KEY_WOW64_64KEY,
+        ) as key:
+            winreg.QueryValueEx(key, adapter_id)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    return True
+
+
+def list_lan_adapters() -> tuple[LanAdapter, ...]:
+    """Read current wired adapter choices without requesting elevation."""
+    if os.name != "nt":
+        return ()
+    try:
+        result = subprocess.run(
+            [str(_powershell()), "-NoLogo", "-NoProfile", "-NonInteractive",
+             "-Command", ADAPTERS_SCRIPT],
+            capture_output=True,
+            encoding="utf-8",
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=6,
+            check=True,
+        )
+        data = json.loads(result.stdout)
+        if not isinstance(data, list):
+            raise ValueError("Unexpected adapter list")
+        adapters = []
+        for row in data:
+            adapter_id = str(UUID(row["id"]))
+            name, status = row["name"], row["status"]
+            if not isinstance(name, str) or not isinstance(status, str):
+                raise ValueError("Unexpected adapter name or status")
+            adapters.append(LanAdapter(adapter_id, name, status, _has_backup(adapter_id)))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Windows could not list wired Ethernet adapters.") from error
+    return tuple(sorted(adapters, key=lambda adapter: (adapter.status != "Up", adapter.name.casefold())))
+
+
+def run_lan(action: str, adapter_id: str, log: Callable[[str], None]) -> LanStatus:
+    """Request a LAN operation for one wired adapter."""
+    if action not in {"apply", "restore", "renew"}:
+        raise ValueError(f"Unsupported LAN action: {action}")
+    adapter_id = str(UUID(adapter_id))
+    if os.name != "nt":
+        log("LAN settings are available on Windows.")
+        return "failed"
+
+    log(
+        "Waiting for Windows administrator approval to renew Ethernet IPv4…"
+        if action == "renew" else "Waiting for Windows administrator approval for the LAN request…"
+    )
+    helper = Path(__file__).with_suffix(".ps1")
+    try:
+        result = subprocess.run(
+            [str(_powershell()), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(helper), "-Action", action, "-AdapterId", adapter_id],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as error:
+        log(f"Could not start the LAN helper: {error}")
+        return "failed"
+
+    if result.returncode == 0:
+        if action == "apply":
+            log("Applied CIVSWITCH LAN settings. The adapter uses 192.168.77.1/24.")
+        elif action == "restore":
+            log("Restored the adapter's previous IPv4 settings.")
+        else:
+            log("IPv4 renewal check finished. Checking for the router's address and gateway.")
+        return "ready"
+
+    pending = PENDING.get((action, result.returncode))
+    log(pending or ERRORS.get(result.returncode, f"LAN helper failed (exit {result.returncode})."))
+    if result.stderr.strip():
+        log(result.stderr.strip())
+    return "pending" if pending else "failed"

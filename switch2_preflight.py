@@ -1,0 +1,425 @@
+"""Windows network checks and adapter-scoped DHCP renewal."""
+
+import ipaddress
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Thread
+from uuid import UUID
+
+
+ADAPTERS_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$adapters = foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    $properties = $adapter.GetIPProperties()
+    $ipv6Index = $null
+    try { $ipv6Index = $properties.GetIPv6Properties().Index } catch {}
+    $addresses = foreach ($entry in $properties.UnicastAddresses) {
+        [pscustomobject]@{
+            ip = $entry.Address.ToString()
+            prefix = $entry.PrefixLength
+            state = [string]$entry.DuplicateAddressDetectionState
+        }
+    }
+    $configured = @()
+    $ipv4DhcpEnabled = $null
+    if ([string]$adapter.NetworkInterfaceType -match 'Ethernet') {
+        try { $ipv4DhcpEnabled = $properties.GetIPv4Properties().IsDhcpEnabled } catch {}
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $adapter.Id
+        $settings = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+        if ($null -ne $settings -and $settings.EnableDHCP -eq 0) {
+            $configured = @($settings.IPAddress | Where-Object { $_ -and $_ -ne '0.0.0.0' })
+        }
+    }
+    [pscustomobject]@{
+        id = $adapter.Id
+        name = $adapter.Name
+        type = [string]$adapter.NetworkInterfaceType
+        status = [string]$adapter.OperationalStatus
+        ipv4_dhcp_enabled = $ipv4DhcpEnabled
+        ipv6_index = $ipv6Index
+        addresses = @($addresses | Where-Object { $null -ne $_ })
+        ipv4_gateways = @($properties.GatewayAddresses | Where-Object {
+            $null -ne $_.Address -and $_.Address.AddressFamily -eq 'InterNetwork'
+        } | ForEach-Object { $_.Address.ToString() })
+        configured = $configured
+    }
+}
+ConvertTo-Json -InputObject @($adapters) -Depth 4 -Compress
+"""
+
+
+FIREWALL_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$names = 'Switch2OfflineDnsGui-53Udp', 'Switch2OfflineDnsGui-80Tcp'
+# A wildcard lets a missing rule return an empty result without masking read errors.
+$rules = foreach ($rule in Get-NetFirewallRule -PolicyStore PersistentStore -Name 'Switch2OfflineDnsGui-*') {
+    if ($rule.Name -notin $names) { continue }
+    $address = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule
+    $port = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule
+    [pscustomobject]@{
+        name = $rule.Name
+        group = $rule.Group
+        enabled = [string]$rule.Enabled
+        direction = [string]$rule.Direction
+        action = [string]$rule.Action
+        protocol = [string]$port.Protocol
+        port = [string]$port.LocalPort
+        local = @($address.LocalAddress)
+        remote = @($address.RemoteAddress)
+    }
+}
+ConvertTo-Json -InputObject @($rules | Where-Object { $null -ne $_ }) -Depth 4 -Compress
+"""
+
+
+def _windows_command(arguments, *, timeout):
+    result = subprocess.run(
+        [str(argument) for argument in arguments],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=timeout,
+        check=True,
+    )
+    return result.stdout
+
+
+def _read_json(system32, script):
+    powershell = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    output = _windows_command(
+        [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " + script],
+        timeout=6,
+    )
+    result = json.loads(output)
+    if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
+        raise ValueError("Unexpected PowerShell output")
+    return result
+
+
+def _ethernet(adapters, host):
+    matching = [
+        (adapter, address)
+        for adapter in adapters
+        for address in adapter["addresses"]
+        if address["ip"] == host
+    ]
+    if not matching:
+        saved = [adapter for adapter in adapters if host in adapter.get("configured", ())]
+        if len(saved) == 1:
+            name = saved[0]["name"]
+            if saved[0]["status"] != "Up":
+                return "warn", f"{host} is saved on {name}. Check the cable and wake the dock."
+            return "warn", f"{host} is saved on {name}. Waiting for Windows to activate it."
+        if len(saved) > 1:
+            return "fail", f"{host} is saved on multiple adapters. Use it on the wired adapter only."
+        available = [adapter["name"] for adapter in adapters if "ethernet" in adapter["type"].lower()]
+        if len(available) == 1:
+            return "fail", f"Assign {host}/24 to {available[0]}."
+        hint = f" Available: {', '.join(available[:3])}." if available else ""
+        return "fail", f"Assign {host}/24 to the wired adapter.{hint}"
+    if len(matching) > 1:
+        return "fail", f"{host} is assigned to multiple adapters. Use it on the wired adapter only."
+    adapter, address = matching[0]
+    name = adapter["name"]
+    if "ethernet" not in adapter["type"].lower():
+        return "fail", f"{host} is on {name} ({adapter['type']}). Use the wired Ethernet adapter."
+    if address["prefix"] != 24:
+        return "fail", f"{name} has {host}/{address['prefix']}. Use subnet mask 255.255.255.0."
+    if adapter["status"] != "Up":
+        return "fail", f"{name} has {host}/24 but is {adapter['status'].lower()}. Check the cable and dock."
+    state = address.get("state")
+    if state == "Tentative":
+        return "warn", f"Windows is checking {host}/24 on {name}. Refresh in a few seconds."
+    if state == "Duplicate":
+        return "fail", f"Windows detected an address conflict for {host} on {name}."
+    if state in ("Invalid", "Deprecated"):
+        return "fail", f"Windows reports {host} on {name} as {state.lower()}."
+    if state != "Preferred":
+        return "unknown", f"Windows did not confirm that {host}/24 is usable on {name}."
+    return "pass", f"{name} is up with {host}/24."
+
+
+def _read_route_interfaces(system32, family):
+    output = _windows_command([system32 / "route.exe", "print", f"-{family}"], timeout=3)
+    lines = output.splitlines()
+    separators = [i for i, line in enumerate(lines) if line.strip().startswith("====")]
+    if len(separators) < 4:
+        raise ValueError("Unexpected route table format")
+    # The separator layout is independent of the language of the column headings.
+    active_rows = lines[separators[2] + 1:separators[3]]
+    interfaces = set()
+    for line in active_rows:
+        fields = line.split()
+        if family == 4 and fields[:2] == ["0.0.0.0", "0.0.0.0"]:
+            interfaces.add(str(ipaddress.IPv4Address(fields[-2])))
+        if family == 6 and len(fields) >= 3 and fields[2] == "::/0":
+            interfaces.add(int(fields[0]))
+    return interfaces
+
+
+def _match_other_adapters_with_default_route(adapters, route_interfaces_by_family, host):
+    """Pure matching logic (no I/O), kept separate so it can be tested directly."""
+    host_adapter_id = next(
+        (adapter.get("id") for adapter in adapters
+         for address in adapter["addresses"] if address["ip"] == host),
+        None,
+    )
+    ipv4_owners = {
+        address["ip"]: adapter for adapter in adapters for address in adapter["addresses"]
+    }
+    ipv6_owners = {adapter["ipv6_index"]: adapter for adapter in adapters}
+    found = {}
+    for family, owners in ((4, ipv4_owners), (6, ipv6_owners)):
+        for interface in route_interfaces_by_family.get(family, ()):
+            adapter = owners.get(interface)
+            if adapter is None or not adapter.get("id") or adapter["id"] == host_adapter_id:
+                continue
+            found[adapter["id"]] = (adapter["id"], adapter["name"], adapter.get("status", "Unknown"))
+    return tuple(sorted(found.values(), key=lambda row: row[1].casefold()))
+
+
+def list_other_adapters_with_default_route(host):
+    """Read-only: adapters other than the one holding `host` that currently have
+    an active default route (IPv4 or IPv6). Never changes anything; used only to
+    offer a per-adapter Disable button for networks the README says to disconnect.
+    """
+    if os.name != "nt":
+        return ()
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    try:
+        adapters = _read_json(system32, ADAPTERS_SCRIPT)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return ()
+    route_interfaces_by_family = {}
+    for family in (4, 6):
+        try:
+            route_interfaces_by_family[family] = _read_route_interfaces(system32, family)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            route_interfaces_by_family[family] = ()
+    return _match_other_adapters_with_default_route(adapters, route_interfaces_by_family, host)
+
+
+def _routes(system32, adapters):
+    ipv4_names = {
+        address["ip"]: adapter["name"]
+        for adapter in adapters
+        for address in adapter["addresses"]
+    }
+    ipv6_names = {adapter["ipv6_index"]: adapter["name"] for adapter in adapters}
+    found = set()
+    unreadable = []
+    for family, names in ((4, ipv4_names), (6, ipv6_names)):
+        try:
+            interfaces = _read_route_interfaces(system32, family)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            unreadable.append(f"IPv{family}")
+            continue
+        found.update(f"IPv{family} on {names.get(interface, interface)}" for interface in interfaces)
+    if found:
+        detail = ", ".join(sorted(found)[:3])
+        if len(found) > 3:
+            detail += f" and {len(found) - 3} more"
+        suffix = f" Unable to read {' and '.join(unreadable)}." if unreadable else ""
+        return "warn", f"{detail}. Disconnect other networks and clear the wired gateway.{suffix}"
+    if unreadable:
+        return "unknown", f"Unable to read {' and '.join(unreadable)} default routes."
+    return "pass", "No active IPv4 or IPv6 default routes found."
+
+
+def _firewall(rules, host, switch_ip):
+    by_name = {rule["name"]: rule for rule in rules}
+    expected = (
+        ("Switch2OfflineDnsGui-53Udp", "53", ("UDP", "17")),
+        ("Switch2OfflineDnsGui-80Tcp", "80", ("TCP", "6")),
+    )
+    missing = []
+    changed = []
+    present_names = set()
+    for name, port, protocols in expected:
+        rule = by_name.get(name)
+        if rule is None:
+            missing.append(f"{protocols[0]} {port}")
+            continue
+        present_names.add(name)
+        if (
+            rule["group"] != "Switch2 Offline DNS GUI"
+            or rule["enabled"] != "True"
+            or rule["direction"] != "Inbound"
+            or rule["action"] != "Allow"
+            or rule["protocol"] not in protocols
+            or rule["port"] != port
+            or not _single_host(rule["local"], host)
+            or not _single_host(rule["remote"], switch_ip)
+        ):
+            changed.append(f"{protocols[0]} {port}")
+    details = []
+    if missing:
+        details.append(f"Missing: {', '.join(missing)}.")
+    if changed:
+        details.append(f"Disabled or scope changed: {', '.join(changed)}.")
+    # present_names is a clean structural signal (which rule names exist at all)
+    # for callers that just need to know "are any GUI rules present right now",
+    # such as the cleanup-confirmation banner - no string parsing required.
+    if details:
+        return "warn", " ".join(details), frozenset(present_names)
+    return "pass", f"Both GUI rules are installed and scoped to {switch_ip} → {host}.", frozenset(present_names)
+
+
+def _single_host(addresses, host):
+    return len(addresses) == 1 and addresses[0] in (host, f"{host}/32", f"{host}/255.255.255.255")
+
+
+@dataclass(frozen=True)
+class LanIPv4Status:
+    adapter_id: str
+    adapter_name: str
+    ip: str | None
+    gateway: str | None
+    ready: bool
+    dhcp_enabled: bool | None = None
+    link_up: bool = False
+
+
+def _usable_ipv4(value):
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv4Address) and not (
+        address.is_unspecified or address.is_loopback or address.is_multicast or address.is_reserved
+    ):
+        return address
+    return None
+
+
+def _select_lan_ipv4(adapters, adapter_id=None, profile_ip="192.168.77.1"):
+    selected_id = str(UUID(adapter_id)) if adapter_id is not None else None
+    choices = []
+    for adapter in adapters:
+        if "ethernet" not in adapter["type"].lower() or not adapter.get("id"):
+            continue
+        try:
+            current_id = str(UUID(adapter["id"]))
+        except ValueError:
+            continue
+        if selected_id is not None and selected_id != current_id:
+            continue
+
+        up = adapter["status"] == "Up"
+        preferred = [
+            address for row in adapter["addresses"]
+            if up and row["state"] == "Preferred" and (address := _usable_ipv4(row["ip"])) is not None
+        ]
+        routed_ip = next((address for address in preferred if not address.is_link_local), None)
+        profile = next((address for address in preferred if str(address) == profile_ip), None)
+        current_ip = profile or routed_ip or next(iter(preferred), None)
+        gateway = next((
+            address for value in adapter.get("ipv4_gateways", ())
+            if up and (address := _usable_ipv4(value)) is not None and not address.is_link_local
+        ), None)
+        choices.append(LanIPv4Status(
+            current_id, adapter["name"], str(current_ip) if current_ip is not None else None,
+            str(gateway) if gateway is not None else None,
+            routed_ip is not None and gateway is not None,
+            dhcp_enabled=adapter.get("ipv4_dhcp_enabled"),
+            link_up=up,
+        ))
+
+    if selected_id is not None:
+        return choices[0] if len(choices) == 1 else None
+    active = [status for status in choices if status.link_up]
+    profiles = [status for status in active if status.ip == profile_ip]
+    if profiles:
+        return profiles[0] if len(profiles) == 1 else None
+    routed = [status for status in active if status.ready]
+    if routed:
+        return routed[0] if len(routed) == 1 else None
+    if len(active) == 1:
+        return active[0]
+    return choices[0] if len(choices) == 1 else None
+
+
+def read_lan_ipv4(adapter_id: str | None = None, profile_ip: str = "192.168.77.1") -> LanIPv4Status | None:
+    """Read current wired IPv4 status without changing the adapter or requesting elevation."""
+    if os.name != "nt":
+        return None
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    try:
+        return _select_lan_ipv4(_read_json(system32, ADAPTERS_SCRIPT), adapter_id, profile_ip)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Windows could not read current wired IPv4 settings.") from error
+
+
+def check_ethernet(host):
+    """Read the Windows address state immediately before binding the server."""
+    if os.name != "nt":
+        return "unknown", "Ethernet status is available on Windows."
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    try:
+        return _ethernet(_read_json(system32, ADAPTERS_SCRIPT), host)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return "unknown", "Unable to read Windows adapter details."
+
+
+def run_preflight(
+    host: str, switch_ip: str, *, adapter_id: str | None = None,
+    on_ipv4: Callable[[LanIPv4Status | None], None] | None = None,
+    on_firewall: Callable[[frozenset], None] | None = None,
+) -> tuple[tuple[str, str, str], ...]:
+    """Return (name, status, detail) rows without elevating or changing settings.
+
+    If given, on_firewall is called once with the set of GUI firewall rule
+    names currently present (empty when neither exists) - a clean side-channel
+    for callers that just want to know whether any GUI rule is still installed,
+    mirroring on_ipv4's existing role for the LAN profile.
+    """
+    names = ("Ethernet", "Default routes", "Firewall")
+    if os.name != "nt":
+        if on_ipv4 is not None:
+            on_ipv4(None)
+        if on_firewall is not None:
+            on_firewall(frozenset())
+        return tuple((name, "unknown", "Available on Windows.") for name in names)
+
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    read_errors = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
+    firewall = "unknown", "Windows did not provide the app's firewall rule status.", None
+
+    def read_firewall():
+        nonlocal firewall
+        try:
+            firewall = _firewall(_read_json(system32, FIREWALL_SCRIPT), host, switch_ip)
+        except read_errors:
+            pass
+
+    # This read is independent of the adapter and route checks.
+    firewall_worker = Thread(target=read_firewall, daemon=True)
+    firewall_worker.start()
+    try:
+        adapters = _read_json(system32, ADAPTERS_SCRIPT)
+        ethernet = _ethernet(adapters, host)
+        # Validate the two data fields used when looking up route interfaces.
+        for adapter in adapters:
+            adapter["name"], adapter["ipv6_index"]
+    except read_errors:
+        adapters = []
+        ethernet = "unknown", "Unable to read Windows adapter details."
+
+    if on_ipv4 is not None:
+        try:
+            status = _select_lan_ipv4(adapters, adapter_id, host)
+        except read_errors:
+            status = None
+        on_ipv4(status)
+
+    routes = _routes(system32, adapters)
+    firewall_worker.join()
+    if on_firewall is not None:
+        # None (the read failed or never ran) is reported as "unknown": not present
+        # but not confirmed absent either, so callers shouldn't treat it as clear.
+        on_firewall(firewall[2] if len(firewall) > 2 and firewall[2] is not None else None)
+
+    return tuple((name, *check[:2]) for name, check in zip(names, (ethernet, routes, firewall)))
