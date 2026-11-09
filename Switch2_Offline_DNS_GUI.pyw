@@ -16,6 +16,8 @@ from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
 from switch2_preflight import check_ethernet, read_lan_ipv4, run_preflight
 from switch2_self_test import run_checks
+from switch2_dashboard import Dashboard
+from switch2_log_utils import LogExporter, LogBuffer
 
 
 PC_IP = "192.168.77.1"
@@ -99,6 +101,7 @@ class SwitchGui:
         self.blocked_dns = {}
         self.wired_test_times = {}
         self.log_line_count = 0
+        self.log_buffer = LogBuffer(max_lines=1000)
 
         self.log_path, self.log_file = self._open_session_log()
 
@@ -197,8 +200,9 @@ class SwitchGui:
         left = tk.Frame(body, bg=BG)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         left.columnconfigure(0, weight=1)
-        left.rowconfigure(1, weight=1)
+        left.rowconfigure(2, weight=1)
         self.build_console(left)
+        self.build_dashboard(left)
         self.build_activity(left)
         self.build_setup(body)
 
@@ -240,9 +244,14 @@ class SwitchGui:
         )
         self.wired_summary.pack(anchor="w", pady=(8, 0))
 
+    def build_dashboard(self, left):
+        """Build status dashboard widget."""
+        self.dashboard = Dashboard(left)
+        self.dashboard.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+
     def build_activity(self, left):
         activity = tk.Frame(left, bg=PANEL, padx=13, pady=11)
-        activity.grid(row=1, column=0, sticky="nsew")
+        activity.grid(row=2, column=0, sticky="nsew")
         activity.columnconfigure(0, weight=1)
         activity.rowconfigure(1, weight=1)
         activity_header = tk.Frame(activity, bg=PANEL)
@@ -250,6 +259,7 @@ class SwitchGui:
         label(activity_header, "Activity log", size=13, weight="bold").pack(side="left")
         button(activity_header, "Clear", self.clear_log).pack(side="right")
         button(activity_header, "Copy log", self.copy_log).pack(side="right", padx=(0, 6))
+        button(activity_header, "Export", self.export_log).pack(side="right", padx=(0, 6))
 
         log_panel = tk.Frame(activity, bg=LOG_BG, highlightthickness=1, highlightbackground=BORDER)
         log_panel.grid(row=1, column=0, sticky="nsew")
@@ -445,6 +455,8 @@ class SwitchGui:
             tag = "console" if line.startswith((f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:")) else ()
             view.insert("end", f"{line}\n", tag)
             self.log_line_count += 1
+            # Add to log buffer for export
+            self.log_buffer.add(f"{stamp}  {line}")
         excess = self.log_line_count - 600
         if excess > 0:
             view.delete("1.0", f"{excess + 1}.0")
@@ -471,6 +483,12 @@ class SwitchGui:
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
         self.log("Activity log copied to the clipboard.")
+
+    def export_log(self):
+        """Export log to CSV or TXT file."""
+        lines = self.log_view.get("1.0", "end-1c").splitlines()
+        if LogExporter.export(lines, "txt"):
+            self.log("Activity log exported successfully.")
 
     def build_diagnostics_report(self, tail_lines=40):
         """Assembles a one-shot troubleshooting snapshot from state already
@@ -662,6 +680,9 @@ class SwitchGui:
             badge, color = SETUP_STATES.get(state, SETUP_STATES["unknown"])
             status.configure(text=badge, fg=color)
             detail.configure(text=message)
+        # Update dashboard indicators
+        if hasattr(self, 'dashboard'):
+            self.dashboard.update_all_indicators(results)
 
     def open_lan_settings(self):
         self.lan_dialog = LanSettingsDialog(
