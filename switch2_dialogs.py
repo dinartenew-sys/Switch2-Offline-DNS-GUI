@@ -6,6 +6,7 @@ from tkinter import ttk
 from switch2_adapter import run_adapter_action
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
+from switch2_theme_enhanced import get_theme
 
 
 RENEW_TEXT = "Renew Ethernet IPv4"
@@ -246,6 +247,15 @@ class AdvancedSettingsDialog:
             activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
         ).pack(anchor="w", pady=(0, 4))
 
+        # Theme toggle
+        theme = get_theme()
+        theme_row = tk.Frame(panel, bg=BG)
+        theme_row.pack(fill="x", pady=(12, 0))
+        label(theme_row, "Appearance", bg=BG, weight="bold").pack(side="left")
+        theme_mode_text = f"Dark mode ({'ON' if theme.mode == 'dark' else 'OFF'})"
+        self.theme_button = button(theme_row, theme_mode_text, self.toggle_theme)
+        self.theme_button.pack(side="left", padx=(10, 0))
+
         self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=470)
         self.feedback.pack(anchor="w", pady=(6, 8))
 
@@ -283,6 +293,15 @@ class AdvancedSettingsDialog:
         self.gui.diagnostic_enabled = self.diagnostics_var.get()
         self.gui.log("Advanced settings applied.")
         self.dismiss()
+
+    def toggle_theme(self):
+        """Toggle between dark and light mode."""
+        theme = get_theme()
+        theme.toggle()
+        # Update button text
+        theme_mode_text = f"Dark mode ({'ON' if theme.mode == 'dark' else 'OFF'})"
+        self.theme_button.configure(text=theme_mode_text)
+        self.gui.log(f"Theme changed to {theme.mode} mode.")
 
     def dismiss(self):
         self.gui.advanced_dialog = None
