@@ -6,6 +6,8 @@ cd /d "%~dp0"
 python -m unittest discover -s tests || (echo Tests failed - not building. & exit /b 1)
 python -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --name Switch2_Offline_DNS_GUI ^
+    --icon "%~dp0app_icon.ico" ^
+    --add-data "%~dp0app_icon.ico;." ^
     --workpath build --specpath build --distpath dist ^
     --add-data "%~dp0switch2_adapter.ps1;." ^
     --add-data "%~dp0switch2_firewall.ps1;." ^

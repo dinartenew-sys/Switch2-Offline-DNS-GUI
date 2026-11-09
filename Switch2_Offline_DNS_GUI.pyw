@@ -102,6 +102,13 @@ class SwitchGui:
         self.log_path, self.log_file = self._open_session_log()
 
         root.title("Switch 2 Offline DNS v4.0")
+        icon = Path(__file__).with_name("app_icon.ico")
+        if icon.exists():
+            try:
+                # default= also applies the icon to every dialog window.
+                root.iconbitmap(default=str(icon))
+            except tk.TclError:
+                pass
         root.configure(bg=BG)
         root.geometry("1200x720")
         root.minsize(1040, 680)
@@ -1044,6 +1051,13 @@ class SwitchGui:
 
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        try:
+            # Own taskbar identity, so Windows shows this app's icon rather than Python's.
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Switch2OfflineDnsGui")
+        except (AttributeError, OSError):
+            pass
     root = tk.Tk()
     SwitchGui(root)
     root.mainloop()
