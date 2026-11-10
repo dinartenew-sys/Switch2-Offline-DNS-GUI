@@ -14,6 +14,7 @@ What's new in v4.0
   per-name count added when you click Stop server. See "Other DNS queries
   seen" below.
 - Can be built as a single .exe that needs no Python (build_exe.bat).
+  Every build shows its git commit and build date in the window title.
 - Restore previous settings also renews the Ethernet IPv4 address, so the
   adapter returns to your router's network without a separate Renew step.
 - Advanced settings no longer has Logging or UI/Display options.
@@ -258,10 +259,30 @@ whenever it is present, before it looks for a system install at all.
 
 Single-file .exe (no Python needed)
 ------------------------------------
-build_exe.bat runs the tests below and then builds
-dist\Switch2_Offline_DNS_GUI.exe with PyInstaller
-(python -m pip install pyinstaller first). Copy that one file to any
-Windows PC and double-click it - the PowerShell helpers are bundled inside.
+build_exe.bat first checks the code - ruff for the Python files,
+PSScriptAnalyzer for the PowerShell helpers, then the tests below - and
+only then builds dist\Switch2_Offline_DNS_GUI.exe with PyInstaller.
+Install the tools once with:
+
+  python -m pip install pyinstaller ruff
+  Install-Module PSScriptAnalyzer -Scope CurrentUser   (in PowerShell)
+
+Copy that one file to any Windows PC and double-click it - the PowerShell
+helpers are bundled inside.
+
+Every build names itself. The window title ends with "build 3178db8
+(2026-11-10)" - the git commit it was built from and the build date - and
+the Activity log, each session log file and the Copy diagnostics report
+carry the same "Build ..." line, so you can always tell which build you
+are running. A + after the commit means uncommitted changes went into the
+build. A copy run from the source folder with Open_Switch2_GUI.bat shows
+"build dev" instead.
+
+You do not have to build it yourself. GitHub builds the .exe for every
+pull request and every push to main: open the run under the repository's
+Actions tab and download it from the Artifacts section at the bottom of
+the page. Pushing a tag that starts with v (for example v4.1) also
+attaches the .exe to a GitHub Release.
 
 Developer tests
 ---------------

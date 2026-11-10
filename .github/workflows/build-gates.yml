@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -34,3 +35,61 @@ jobs:
 
       - name: Unit tests
         run: python -m unittest discover -s tests
+
+  exe:
+    needs: gates
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # On a pull request, build the branch's own commit rather than GitHub's
+          # temporary merge commit, so the build stamp names a commit in git log.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller ruff
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+        shell: pwsh
+
+      - name: Build the exe (build_exe.bat runs the gates again first)
+        run: call build_exe.bat
+        shell: cmd
+
+      - name: Short commit for the artifact name
+        id: commit
+        run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Switch2_Offline_DNS_GUI-${{ steps.commit.outputs.short }}
+          path: dist/Switch2_Offline_DNS_GUI.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: exe
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Switch2_Offline_DNS_GUI-*
+          merge-multiple: true
+          path: dist
+
+      - name: Attach the exe to the release for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/Switch2_Offline_DNS_GUI.exe --clobber
