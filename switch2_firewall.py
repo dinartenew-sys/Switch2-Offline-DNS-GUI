@@ -1,4 +1,4 @@
-"""Request the app's scoped Windows Firewall changes through UAC."""
+"""Request the app's scoped Windows Firewall changes."""
 
 import os
 from collections.abc import Callable
@@ -26,7 +26,7 @@ def run_firewall(action: str, log: Callable[[str], None]) -> bool:
         log("Firewall actions are available on Windows.")
         return False
 
-    log("Waiting for Windows administrator approval for the firewall request…")
+    log(f"Asking Windows to {action} the firewall rules…")
     try:
         # The firewall helper writes in the Windows code page, not UTF-8.
         result = run_helper(__file__, "-Action", action, encoding=None)

@@ -1,61 +1,23 @@
 #Requires -Version 5.1
+# -Elevated is accepted but unused: the app runs as administrator and older command lines still pass it.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Elevated')]
 param(
     [Parameter(Mandatory)]
     [ValidateSet('disable', 'enable')]
     [string]$Action,
     [Parameter(Mandatory)]
     [Guid]$AdapterId,
-    [ValidatePattern('^CivSwitchLan-[a-f0-9]{32}$')]
-    [string]$DetailPipe,
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
+# Python decodes this helper's stderr as UTF-8.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $id = $AdapterId.ToString('D')
-. (Join-Path $PSScriptRoot 'ipc.ps1')
-$script:adapterDetails = [Collections.Generic.List[string]]::new()
 
 function Write-Detail($Message) {
     $text = if ($Message -is [Management.Automation.ErrorRecord]) { $Message.Exception.Message } else { [string]$Message }
-    if ($null -ne $script:adapterDetails) { $script:adapterDetails.Add($text) }
     [Console]::Error.WriteLine($text)
-}
-
-if (-not $Elevated) {
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $pipe = $null
-    try {
-        # Use the same, fully qualified script path even when it contains spaces.
-        $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-            '-File', ('"{0}"' -f $PSCommandPath), '-Action', $Action, '-AdapterId', $id, '-Elevated')
-        try {
-            $pipeName = 'CivSwitchLan-' + [Guid]::NewGuid().ToString('N')
-            $pipe = New-LanDetailPipe $pipeName
-            if ($null -ne $pipe) { $arguments += @('-DetailPipe', $pipeName) }
-        }
-        catch {}
-        $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') `
-            -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru
-        if ($null -ne $pipe) {
-            try {
-                $message = Read-LanDetailPipe $pipe
-                if ($message) { [Console]::Error.WriteLine($message) }
-            }
-            catch {}
-        }
-        exit $process.ExitCode
-    }
-    catch {
-        for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
-            if ($cause -is [System.ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 1223) {
-                exit 10
-            }
-        }
-        exit 11
-    }
-    finally {
-        if ($null -ne $pipe) { $pipe.Server.Dispose() }
-    }
 }
 
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -125,5 +87,4 @@ catch {
 finally {
     if ($locked) { $mutex.ReleaseMutex() }
     if ($null -ne $mutex) { $mutex.Dispose() }
-    if ($DetailPipe -and $script:adapterDetails.Count) { Send-LanDetailPipe $DetailPipe $script:adapterDetails }
 }

@@ -86,7 +86,7 @@ class LanSettingsDialog:
         feedback_row.pack(fill="x", pady=(0, 8))
         feedback_row.columnconfigure(0, weight=1)
         self.feedback = label(
-            feedback_row, "Windows asks for administrator approval when you apply or restore.",
+            feedback_row, "Apply and Restore change the selected adapter's IPv4 settings immediately.",
             bg=BG, fg=MUTED, size=9, wraplength=510
         )
         self.feedback.grid(row=0, column=0, sticky="w")
@@ -395,7 +395,7 @@ class OtherAdaptersDialog:
         self.set_busy(True)
         self.pending_toggle = (action, adapter_id, name)
         self.feedback.configure(
-            text=f"Waiting for Windows administrator approval to {action} {name}\u2026", fg=AMBER
+            text=f"Asking Windows to {action} {name}\u2026", fg=AMBER
         )
         self.gui.work("adapter_toggle", lambda: run_adapter_action(action, adapter_id, self.gui.log))
 

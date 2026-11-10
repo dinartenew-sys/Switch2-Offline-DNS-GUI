@@ -16,6 +16,5 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --add-data "%~dp0switch2_adapter.ps1;." ^
     --add-data "%~dp0switch2_firewall.ps1;." ^
     --add-data "%~dp0switch2_lan.ps1;." ^
-    --add-data "%~dp0ipc.ps1;." ^
     --add-data "%~dp0README.txt;." ^
     Switch2_Offline_DNS_GUI.pyw

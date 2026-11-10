@@ -1,5 +1,5 @@
 """Offline tests for the LAN and firewall helpers. The Windows helper scripts are
-replaced with fakes, so no adapter, firewall rule, or UAC prompt is touched.
+replaced with fakes, so no adapter or firewall rule is touched.
 
 Run from the app folder:  python -m unittest discover -s tests
 """
@@ -13,7 +13,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import switch2_firewall  # noqa: E402
 from switch2_firewall import run_firewall  # noqa: E402
+from switch2_helper import run_helper  # noqa: E402
 from switch2_lan import list_lan_adapters, run_lan  # noqa: E402
 
 WINDOWS = os.name == "nt"
@@ -108,6 +110,18 @@ class LanTests(unittest.TestCase):
         with mock.patch("switch2_lan.run_helper", return_value=helper_result(0)):
             self.assertEqual(run_lan("renew", ADAPTER_ID, lambda line: None), "ready")
 
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_failure_logs_the_friendly_message_then_the_helper_detail_once(self):
+        messages = []
+        detail = "The selected physical Ethernet adapter is unavailable."
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(30, detail + "\n")):
+            self.assertEqual(run_lan("apply", ADAPTER_ID, messages.append), "failed")
+        self.assertEqual(messages, [
+            "Applying the CIVSWITCH LAN settings…",
+            "Windows could not find the selected physical Ethernet adapter. Refresh the adapter list.",
+            detail,
+        ])
+
     def test_unknown_lan_action_is_rejected(self):
         with self.assertRaises(ValueError):
             run_lan("reboot", ADAPTER_ID, lambda line: None)
@@ -139,6 +153,34 @@ class FirewallTests(unittest.TestCase):
         with mock.patch("switch2_firewall.run_helper", return_value=helper_result(0)):
             self.assertTrue(run_firewall("add", messages.append))
         self.assertEqual(messages[-1], "GUI firewall rules installed (UDP 53, TCP 80).")
+
+    @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
+    def test_failure_logs_the_friendly_message_then_the_helper_detail(self):
+        messages = []
+        with mock.patch("switch2_firewall.run_helper", return_value=helper_result(24, "Access is denied.\n")):
+            self.assertFalse(run_firewall("remove", messages.append))
+        self.assertEqual(messages, [
+            "Asking Windows to remove the firewall rules…",
+            "Windows could not read the local firewall rules. Check the Windows Firewall service.",
+            "Access is denied.",
+        ])
+
+    @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
+    def test_missing_administrator_rights_are_reported(self):
+        messages = []
+        with mock.patch("switch2_firewall.run_helper", return_value=helper_result(12)):
+            self.assertFalse(run_firewall("add", messages.append))
+        self.assertEqual(messages[-1], "Windows did not grant administrator rights for the firewall request.")
+
+
+class HelperTests(unittest.TestCase):
+    @unittest.skipUnless(WINDOWS, "the helpers are started with a Windows-only process flag")
+    def test_every_helper_is_started_as_already_elevated(self):
+        with mock.patch("switch2_helper.subprocess.run") as run:
+            run_helper(switch2_firewall.__file__, "-Action", "add")
+        command = run.call_args.args[0]
+        self.assertTrue(command[command.index("-File") + 1].endswith("switch2_firewall.ps1"))
+        self.assertEqual(command[-3:], ["-Action", "add", "-Elevated"])
 
 
 if __name__ == "__main__":

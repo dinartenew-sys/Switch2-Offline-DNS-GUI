@@ -142,53 +142,56 @@ def run_lan(
         log("LAN settings are available on Windows.")
         return "failed"
 
-    if action == "cleanup":
+    if action == "apply":
+        log("Applying the CIVSWITCH LAN settings…")
+    elif action == "restore":
+        log("Restoring the adapter's previous IPv4 settings…")
+    elif action == "cleanup":
         log("Cleaning up conflicting IPv4 addresses on the Ethernet adapter…")
-        log("Waiting for Windows administrator approval…")
-    elif action == "renew":
-        log("Waiting for Windows administrator approval to renew Ethernet IPv4…")
     else:
-        log("Waiting for Windows administrator approval for the LAN request…")
+        log("Renewing Ethernet IPv4…")
     try:
         result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id)
     except OSError as error:
         log(f"Could not start the LAN helper: {error}")
         return "failed"
 
-    if result.stderr.strip():
-        log(f"Helper output: {result.stderr.strip()}")
+    detail = result.stderr.strip()
+
+    def report(outcome: str) -> None:
+        # The outcome before the helper's detail: the LAN dialog's headline is the first line after a progress line.
+        log(outcome)
+        if detail:
+            log(detail)
 
     if result.returncode == 0:
         if action == "apply":
-            log("Applied CIVSWITCH LAN settings. The adapter uses 192.168.77.1/24.")
+            report("Applied CIVSWITCH LAN settings. The adapter uses 192.168.77.1/24.")
         elif action == "restore":
-            log("Restored the adapter's previous IPv4 settings.")
+            report("Restored the adapter's previous IPv4 settings.")
         elif action == "cleanup":
-            log("IPv4 cleanup complete. Extra addresses removed and DHCP renewed.")
+            report("IPv4 cleanup complete. Extra addresses removed and DHCP renewed.")
         else:
-            log("IPv4 renewal check finished. Checking for the router's address and gateway.")
+            report("IPv4 renewal check finished. Checking for the router's address and gateway.")
         return "ready"
 
     if action in {"restore", "cleanup"} and result.returncode in NO_ROUTER_ADDRESS:
         if action == "restore":
-            log("Restored the adapter's previous IPv4 settings. Windows has no router address yet; "
-                "connect the cable to your router.")
+            report("Restored the adapter's previous IPv4 settings. Windows has no router address yet; "
+                   "connect the cable to your router.")
         else:
-            log("IPv4 cleanup complete. Extra addresses removed.")
+            report("IPv4 cleanup complete. Extra addresses removed.")
         return "ready"
 
     # Auto-fix: if restore fails with IPv4 conflicts, clean up and retry once.
     # A second failure is reported, so a problem cleanup cannot fix does not loop.
     if action == "restore" and result.returncode == 36 and retry_restore:
-        log("Detected conflicting IPv4 addresses. Auto-fixing and retrying restore…")
-        cleanup_result = run_lan("cleanup", adapter_id, log)
-        if cleanup_result == "ready":
+        report("Detected conflicting IPv4 addresses. Auto-fixing and retrying restore…")
+        if run_lan("cleanup", adapter_id, log) == "ready":
             log("IPv4 fixed. Retrying restore…")
             return run_lan("restore", adapter_id, log, retry_restore=False)
         return "failed"
 
     pending = PENDING.get((action, result.returncode))
-    log(pending or ERRORS.get(result.returncode, f"LAN helper failed (exit {result.returncode})."))
-    if result.stderr.strip():
-        log(result.stderr.strip())
+    report(pending or ERRORS.get(result.returncode, f"LAN helper failed (exit {result.returncode})."))
     return "pending" if pending else "failed"

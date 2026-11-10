@@ -14,15 +14,11 @@ def powershell_exe() -> Path:
 
 
 def elevation_errors(request: str) -> dict[int, str]:
-    """Exit codes 10-12, which every helper uses for the administrator prompt.
+    """Exit code 12, which every helper returns when it is not running as administrator.
 
     `request` is written as it reads mid-sentence, e.g. "firewall request" or "LAN request".
     """
-    return {
-        10: f"{request[:1].upper()}{request[1:]} cancelled at the Windows administrator prompt.",
-        11: f"Windows could not open the administrator prompt for the {request}.",
-        12: f"Windows did not grant administrator rights for the {request}.",
-    }
+    return {12: f"Windows did not grant administrator rights for the {request}."}
 
 
 def run_helper(module_file: str, *arguments: str, encoding: str | None = "utf-8") -> subprocess.CompletedProcess:
@@ -32,8 +28,9 @@ def run_helper(module_file: str, *arguments: str, encoding: str | None = "utf-8"
     """
     helper = Path(module_file).with_suffix(".ps1")
     return subprocess.run(
+        # -Elevated stops an older helper from relaunching itself through UAC; the app already runs as administrator.
         [str(powershell_exe()), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-         "-File", str(helper), *arguments],
+         "-File", str(helper), *arguments, "-Elevated"],
         creationflags=subprocess.CREATE_NO_WINDOW,
         capture_output=True,
         text=True,

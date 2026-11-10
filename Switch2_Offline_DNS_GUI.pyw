@@ -757,7 +757,11 @@ class SwitchGui:
                 message = ("CIVSWITCH LAN settings applied." if action == "apply"
                            else "Previous Ethernet settings restored.")
                 return status, message, "", action
-            details = [line for line in messages if not line.startswith("Waiting for Windows")]
+            # run_lan's progress lines end with an ellipsis; after the last one come the outcome and its detail.
+            details = messages
+            for index, line in enumerate(messages):
+                if line.endswith("…"):
+                    details = messages[index + 1:]
             if not details:
                 details = ["LAN action incomplete. See the Activity log."]
             message = details[0]

@@ -2,6 +2,8 @@ SWITCH 2 OFFLINE DNS GUI V4.0 FOR WINDOWS
 ========================================
 
 Extract the entire folder and double-click Open_Switch2_GUI.bat.
+Windows asks for administrator rights once, when the app starts; the
+LAN, firewall and adapter changes it makes later need no further prompt.
 The app uses the Windows Python 3 installation with Tkinter, or a
 portable copy of Python if you have set one up - see "Running without
 installing Python" near the end of this file.
@@ -96,7 +98,7 @@ DHCP adapter can display a 169.254.x.x address until you apply the profile.
 
 1. With the server stopped, click CIVSWITCH LAN settings in the GUI.
 2. Choose the PC Ethernet adapter connected directly to the dock.
-3. Click Apply CIVSWITCH LAN settings and approve the Windows prompt.
+3. Click Apply CIVSWITCH LAN settings.
    The app saves the selected adapter's previous IPv4 settings first.
 4. Close the LAN settings window and check Ethernet and Default routes
    in the refreshed Setup check.
@@ -139,7 +141,7 @@ passes, and Start server, Run PC self-test, CIVSWITCH LAN settings, and
 the firewall buttons are locked while it runs; Stop server still works if
 you need to abort partway through.
 
-1. Click Add firewall rules and approve the Windows administrator prompt.
+1. Click Add firewall rules.
    The two rules allow traffic from 192.168.77.2 to 192.168.77.1 on
    UDP port 53 and TCP port 80.
 2. Click Start server, then Run PC self-test. The test verifies the
@@ -154,18 +156,17 @@ you need to abort partway through.
    firewall buttons manage rules created by this GUI. If you used the
    original batch files, use their cleanup batch for those rules.
 5. Open CIVSWITCH LAN settings, choose the same adapter, and click
-   Restore previous settings. Approve the Windows prompt, then reconnect
-   your usual network. The saved settings are available after reopening
-   the app. If a restored static address is still pending, reconnect the
-   original link and retry Restore to confirm it and clear the backup.
+   Restore previous settings, then reconnect your usual network. The
+   saved settings are available after reopening the app. If a restored
+   static address is still pending, reconnect the original link and
+   retry Restore to confirm it and clear the backup.
 
 After a successful Restore, the app shows Waiting for router IPv4 while
 Windows obtains an address and gateway. You can close the LAN settings
 window and watch the status at the bottom of the main window.
 Once the cable is back in your router, click Renew Ethernet IPv4 if
-Windows is still waiting, and approve the Windows prompt. It requests
-a lease for the restored Ethernet adapter when it is connected and
-set to automatic IPv4. The button
+Windows is still waiting. It requests a lease for the restored Ethernet
+adapter when it is connected and set to automatic IPv4. The button
 disappears when Windows reports the router IPv4 address and gateway.
 The app checks for about three minutes. Click Refresh to check again later.
 
@@ -180,9 +181,8 @@ reset its IPv4 DNS in an administrator Command Prompt:
 Use the adapter's actual name if it differs.
 
 Stop server closes the listeners during a PC self-test or while a
-firewall action is pending. If a Windows administrator prompt is covering
-the app, dismiss it to return to the controls. Firewall rules persist
-until removed using the button.
+firewall action is pending. Firewall rules persist until removed using
+the button.
 
 Other DNS queries seen
 -----------------------

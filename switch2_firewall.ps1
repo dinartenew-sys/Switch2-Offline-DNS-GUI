@@ -1,4 +1,6 @@
 #Requires -Version 5.1
+# -Elevated is accepted but unused: the app runs as administrator and older command lines still pass it.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Elevated')]
 param(
     [Parameter(Mandatory)]
     [ValidateSet('add', 'remove')]
@@ -8,33 +10,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if (-not $Elevated) {
-    try {
-        # A Windows filename cannot contain a double quote. Quoting the full
-        # filename keeps spaces and apostrophes literal for PowerShell -File.
-        $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-            '-File', ('"{0}"' -f $PSCommandPath), '-Action', $Action, '-Elevated')
-        $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') `
-            -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru
-        exit $process.ExitCode
-    }
-    catch {
-        for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
-            if ($cause -is [System.ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 1223) {
-                exit 10
-            }
-        }
-        exit 11
-    }
-}
-
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     exit 12
 }
 
-function Update-Switch2Firewall {
+function Update-Switch2Firewall([string]$Action) {
     $localAddress = '192.168.77.1'
     $remoteAddress = '192.168.77.2'
     $group = 'Switch2 Offline DNS GUI'
@@ -115,7 +97,7 @@ try {
     try { $ownsMutex = $mutex.WaitOne([TimeSpan]::FromSeconds(15)) }
     catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { exit 26 }
-    exit (Update-Switch2Firewall)
+    exit (Update-Switch2Firewall -Action $Action)
 }
 catch { exit 26 }
 finally {
