@@ -31,7 +31,7 @@ from switch2_dialogs import (
 from switch2_firewall import run_firewall
 from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
-from switch2_preflight import check_ethernet, read_lan_ipv4, run_preflight
+from switch2_preflight import check_ethernet, check_isolation, read_lan_ipv4, run_preflight
 from switch2_self_test import run_checks
 from switch2_link import start_link_watch
 from switch2_log_utils import LogExporter, LogBuffer
@@ -56,7 +56,9 @@ LINK_LINE_TAGS = (
     ("Switch 2 reachable", "link_up"),
     ("Switch 2 no longer answers", "link_down"),
 )
-SETUP_ROWS = ("Ethernet", "Default routes", "Firewall")
+SETUP_ROWS = ("Ethernet", "Default routes", "Isolation", "Firewall")
+# How often the running server re-checks, in dual-network mode, that nothing links the two networks.
+ISOLATION_CHECK_INTERVAL = 30
 SETUP_STATES = {
     "pass": ("OK", ACCENT),
     "warn": ("CHECK", AMBER),
@@ -102,6 +104,11 @@ class SwitchGui:
         # these never touches Windows Firewall or the Ethernet adapter.
         self.recognize_switch1 = True
         self.diagnostic_enabled = True
+        # Dual-network mode: the PC keeps its internet on another adapter, so the
+        # Default routes check expects that, Manage is locked, and a watchdog stops
+        # the server if forwarding or sharing ever links the two networks.
+        self.dual_network = False
+        self.isolation_timer = None
         self.advanced_dialog = None
 
         # Setup-check results as last read, used to gate "Run full sequence"
@@ -392,7 +399,8 @@ class SwitchGui:
             state="normal" if open_window and lan_closed and not sequence_lock else "disabled"
         )
         self.manage_adapters_button.configure(
-            state="normal" if open_window and self.adapters_dialog is None and not sequence_lock else "disabled"
+            state="normal" if (open_window and self.adapters_dialog is None and not sequence_lock
+                               and not self.dual_network) else "disabled"
         )
         self.refresh_renew_buttons()
         self.refresh_cleanup_banner()
@@ -614,8 +622,10 @@ class SwitchGui:
         generation = self.ip_generation
         adapter_id = self.lan_adapter_id
         read_at = monotonic()
+        firewall_interface = self.offline_adapter_name() if self.dual_network else None
         self.work("preflight", lambda: run_preflight(
-            self.host, self.switch_ip, adapter_id=adapter_id,
+            self.host, self.switch_ip, adapter_id=adapter_id, dual_network=self.dual_network,
+            firewall_interface=firewall_interface,
             on_ipv4=lambda state: self.events.put(("ipv4", (generation, read_at, state))),
             on_firewall=lambda present: self.events.put(("firewall_state", present)),
         ))
@@ -873,6 +883,7 @@ class SwitchGui:
                 self.events.put(("blocked", (session, hostname, qtype, outcome, stamp)))
 
         recognize_switch1 = self.recognize_switch1
+        dual_network = self.dual_network
         diagnostic_ports = DIAGNOSTIC_PORTS if self.diagnostic_enabled else ()
 
         def start_responders():
@@ -880,6 +891,11 @@ class SwitchGui:
             if ethernet != "pass":
                 self.log(f"Ethernet is not ready. {detail}")
                 return False
+            if dual_network:
+                isolation, detail = check_isolation(self.host)
+                if isolation != "pass":
+                    self.log(f"Isolation check did not pass, so the server was not started. {detail}")
+                    return False
             try:
                 responders = Responders(
                     self.host, self.dns_port, self.http_port, self.log,
@@ -907,8 +923,27 @@ class SwitchGui:
 
         self.work("start", start_responders)
 
+    def schedule_isolation_check(self):
+        if self.isolation_timer is not None:
+            self.root.after_cancel(self.isolation_timer)
+        self.isolation_timer = self.root.after(
+            int(ISOLATION_CHECK_INTERVAL * 1000), self.run_isolation_check
+        )
+
+    def run_isolation_check(self):
+        self.isolation_timer = None
+        if self.responders is None or self.closing or "isolation" in self.pending:
+            return
+        self.work("isolation", lambda: check_isolation(self.host))
+
+    def cancel_isolation_check(self):
+        if self.isolation_timer is not None:
+            self.root.after_cancel(self.isolation_timer)
+            self.isolation_timer = None
+
     def stop(self):
         self.status.configure(text="STOPPING SERVER", fg=AMBER)
+        self.cancel_isolation_check()
         self.log_blocked_dns_summary()
         self.session = None
         if self.test_cancel is not None:
@@ -931,15 +966,34 @@ class SwitchGui:
             self.host, self.dns_port, self.http_port, self.log, cancelled=cancelled
         ))
 
+    def offline_adapter_name(self):
+        """The adapter currently holding the profile address, or None until the profile is applied."""
+        state = self.lan_ipv4
+        return state.adapter_name if state is not None and state.ip == self.host else None
+
     def firewall(self, action):
+        interface_alias = None
+        if action == "add" and self.dual_network:
+            # Fail closed: rules tied to no adapter would also open the internet-connected one.
+            interface_alias = self.offline_adapter_name()
+            if interface_alias is None:
+                self.log("Dual-network mode: apply the CIVSWITCH LAN profile to the offline adapter first, "
+                         "so the firewall rules can be tied to that adapter only.")
+                self.firewall_status.configure(text="Apply the LAN profile before adding rules.", fg=AMBER)
+                if self.sequence_active == "firewall":
+                    self.sequence_active = None
+                    self.refresh_buttons()
+                return
         self.firewall_action = action
         self.firewall_status.configure(text="Waiting for Windows…", fg=AMBER)
-        self.work("firewall", lambda: run_firewall(action, self.log))
+        self.work("firewall", lambda: run_firewall(action, self.log, interface_alias=interface_alias))
 
     def finish(self, operation, result):
         self.pending.remove(operation)
         if operation == "start":
             self.responders = result or None
+            if result and self.dual_network:
+                self.schedule_isolation_check()
             self.status.configure(
                 text="SERVER RUNNING" if result else "START FAILED", fg=ACCENT if result else RED
             )
@@ -960,6 +1014,14 @@ class SwitchGui:
                     fg=ACCENT if result else RED
                 )
             self.test_cancel = None
+        elif operation == "isolation":
+            state, detail = result or ("unknown", "The isolation check did not run.")
+            if self.responders is not None and not self.closing:
+                if state == "fail":
+                    self.log(f"Isolation check failed: {detail} Stopping the server.")
+                    self.stop()
+                else:
+                    self.schedule_isolation_check()
         elif operation == "preflight":
             if self.setup_refresh_queued and not self.closing:
                 self.setup_refresh_queued = False
@@ -1075,6 +1137,7 @@ class SwitchGui:
             return
         self.closing = True
         self.link_watch_stop.set()
+        self.cancel_isolation_check()
         self.sequence_active = None
         self.stop_router_watch()
         self.refresh_buttons()

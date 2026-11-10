@@ -114,7 +114,8 @@ class LanSettingsDialog:
 
     def update_controls(self):
         adapter = self.selected()
-        can_apply = not self.busy and adapter is not None and adapter.has_backup is not True
+        can_apply = (not self.busy and adapter is not None and adapter.has_backup is not True
+                     and not adapter.carries_internet)
         can_restore = not self.busy and adapter is not None and adapter.has_backup is not False
         self.apply.configure(
             state="normal" if can_apply else "disabled", bg=ACCENT if can_apply else "#26364A"
@@ -126,7 +127,12 @@ class LanSettingsDialog:
                 False: "The current IPv4 settings will be saved before applying.",
                 None: "Backup status is unavailable. Windows will check before making changes.",
             }[adapter.has_backup]
-            self.adapter_status.configure(text=message, fg=MUTED)
+            color = MUTED
+            if adapter.carries_internet and adapter.has_backup is not True:
+                message = ("This adapter carries your internet connection. Choose the adapter "
+                           "connected to the dock or the offline access point.")
+                color = AMBER
+            self.adapter_status.configure(text=message, fg=color)
 
     def set_busy(self, busy):
         self.busy = busy
@@ -240,6 +246,16 @@ class AdvancedSettingsDialog:
             activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
         ).pack(anchor="w", pady=(0, 4))
 
+        self.dual_var = tk.BooleanVar(value=gui.dual_network)
+        tk.Checkbutton(
+            panel, text="Dual-network mode: this PC keeps its internet on another adapter and the "
+                        "Switch 2 joins an offline access point on the adapter you apply the profile to. "
+                        "The app refuses to change the internet adapter, expects the internet route to "
+                        "stay there, and stops the server if forwarding or sharing ever links the two.",
+            variable=self.dual_var, bg=BG, fg=TEXT, selectcolor=LOG_BG, activebackground=BG,
+            activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
+        ).pack(anchor="w", pady=(0, 4))
+
         # Theme toggle
         theme = get_theme()
         theme_row = tk.Frame(panel, bg=BG)
@@ -284,6 +300,10 @@ class AdvancedSettingsDialog:
             self.gui.refresh_port_labels()
         self.gui.recognize_switch1 = self.switch1_var.get()
         self.gui.diagnostic_enabled = self.diagnostics_var.get()
+        if self.dual_var.get() != self.gui.dual_network:
+            self.gui.dual_network = self.dual_var.get()
+            self.gui.log("Dual-network mode " + ("on." if self.gui.dual_network else "off."))
+            self.gui.refresh_setup()
         self.gui.log("Advanced settings applied.")
         self.dismiss()
 

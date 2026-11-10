@@ -39,10 +39,15 @@ $adapters = foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetA
     if (-not [guid]::TryParse($adapter.Id, [ref]$id)) { continue }
     $adapterId = $id.ToString('D')
     if ($canReadPhysical -and -not $physical.ContainsKey($adapterId)) { continue }
+    # A default gateway (IPv4 or IPv6) means this adapter carries the PC's internet connection.
+    $gateways = @($adapter.GetIPProperties().GatewayAddresses | Where-Object {
+        $null -ne $_.Address -and $_.Address.ToString() -ne '0.0.0.0'
+    })
     [pscustomobject]@{
         id = $adapterId
         name = $adapter.Name
         status = [string]$adapter.OperationalStatus
+        has_default_route = ($gateways.Count -gt 0)
     }
 }
 ConvertTo-Json -InputObject @($adapters | Where-Object { $null -ne $_ }) -Compress
@@ -61,6 +66,8 @@ ERRORS = {
     37: "Another LAN operation is in progress. Wait for it to finish, then try again.",
     38: "Another adapter already has 192.168.77.1. Review the adapters before trying again.",
     39: "Windows changed the IPv4 settings, but the app could not remove the previous-settings backup.",
+    42: "The selected adapter carries your internet connection (it has a default gateway). "
+        "Choose the adapter connected to the dock or the offline access point.",
     50: "Windows could not prepare the restored Ethernet adapter for IPv4 renewal.",
     51: "Windows could not renew Ethernet IPv4.",
     52: "Windows timed out while renewing Ethernet IPv4.",
@@ -84,6 +91,7 @@ class LanAdapter:
     name: str
     status: str
     has_backup: bool | None
+    carries_internet: bool | None = None
 
 
 def _has_backup(adapter_id: str) -> bool | None:
@@ -125,7 +133,10 @@ def list_lan_adapters() -> tuple[LanAdapter, ...]:
             name, status = row["name"], row["status"]
             if not isinstance(name, str) or not isinstance(status, str):
                 raise ValueError("Unexpected adapter name or status")
-            adapters.append(LanAdapter(adapter_id, name, status, _has_backup(adapter_id)))
+            carries_internet = row.get("has_default_route")
+            if carries_internet is not None and not isinstance(carries_internet, bool):
+                raise ValueError("Unexpected adapter route flag")
+            adapters.append(LanAdapter(adapter_id, name, status, _has_backup(adapter_id), carries_internet))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         raise RuntimeError("Windows could not list wired Ethernet adapters.") from error
     return tuple(sorted(adapters, key=lambda adapter: (adapter.status != "Up", adapter.name.casefold())))

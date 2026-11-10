@@ -207,6 +207,32 @@ per name and query type (A, AAAA, and so on) with how many times it was
 asked and when it was last seen. The counts restart each time you click
 Start server.
 
+Dual-network mode (offline Wi-Fi for the Switch 2)
+---------------------------------------------------
+The PC can keep its own internet on one adapter while the Switch 2 uses
+a separate, offline network on another. The PC's Wi-Fi card cannot host
+such a network itself, so the offline side is a small access point box
+running in access-point (bridge) mode with no internet cable, plugged
+into a second wired adapter on the PC (for example a USB Ethernet
+adapter). The Switch 2 joins that access point's Wi-Fi.
+
+Turn the mode on in Advanced settings. While it is on:
+
+- The Setup check expects the internet route to stay on another adapter
+  and fails if the offline adapter ever gets a gateway.
+- A new Isolation row confirms that IP forwarding and Internet Connection
+  Sharing are off, so nothing links the two networks. The running server
+  re-checks this every 30 seconds and stops itself if that changes.
+- Add firewall rules ties the rules to the offline adapter only, so the
+  listeners are never reachable through the internet-connected adapter.
+  Apply the CIVSWITCH LAN profile to the offline adapter first.
+- Manage (other adapters) is locked, so the internet adapter cannot be
+  disabled by mistake.
+
+In every mode, Apply refuses an adapter that has a default gateway, which
+is the one carrying the PC's internet connection. Choose the adapter
+connected to the dock or the offline access point instead.
+
 Advanced settings
 -----------------
 Click Advanced settings… in the controls row for two local-only options
