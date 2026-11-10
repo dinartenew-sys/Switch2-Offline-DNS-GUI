@@ -65,7 +65,7 @@ class LanSettingsDialog:
         self.change = change
         self.window, panel = open_dialog(root, "CIVSWITCH LAN settings", dismiss)
         label(
-            panel, "Connect the Ethernet adapter directly to the Switch 2 dock first. "
+            panel, "Connect the PC's Ethernet cable to the Switch 2 dock or its router first. "
             "Applying the profile can disconnect the selected adapter from its current network.",
             bg=BG, fg=MUTED, wraplength=510
         ).pack(anchor="w", pady=(4, 13))
@@ -150,7 +150,7 @@ class LanSettingsDialog:
             if adapters is False:
                 message = "Unable to read Ethernet adapters. See the Activity log."
             elif self.adapters:
-                message = "Choose the Ethernet adapter connected to the dock."
+                message = "Choose the Ethernet adapter connected to the dock or router."
             else:
                 message = "Connect a wired Ethernet adapter and click Refresh."
             self.adapter_status.configure(text=message)
