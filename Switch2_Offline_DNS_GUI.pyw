@@ -23,6 +23,7 @@ def request_admin():
 
 request_admin()
 
+from switch2_build import build_id
 from switch2_dialogs import (
     ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, RENEW_TEXT, TEXT,
     AdvancedSettingsDialog, LanSettingsDialog, OtherAdaptersDialog, button, label,
@@ -136,7 +137,7 @@ class SwitchGui:
 
         self.log_path, self.log_file = self._open_session_log()
 
-        root.title("Switch 2 Offline DNS v4.0 [Admin]")
+        root.title(f"Switch 2 Offline DNS v4.0 [Admin] - build {build_id()}")
         icon = Path(__file__).with_name("app_icon.ico")
         if icon.exists():
             try:
@@ -152,6 +153,7 @@ class SwitchGui:
         self.log("Ready. Connect the PC to the Switch 2 over Ethernet, through the dock or the router the Switch uses.")
         if self.log_path is not None:
             self.log(f"Session log: {self.log_path}")
+        self.log(f"Build {build_id()}.")
         self.link_watch_stop = start_link_watch(
             self.log, on_change=lambda is_up: self.events.put(("link", is_up)),
             switch_ip=self.switch_ip, probe_wanted=self.switch_probe_wanted,
@@ -530,6 +532,7 @@ class SwitchGui:
         """
         lines = [
             "Switch 2 Offline DNS GUI - Diagnostics report",
+            f"Build:     {build_id()}",
             f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             "",
         ]
