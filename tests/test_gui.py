@@ -22,6 +22,7 @@ sys.path.insert(0, str(APP_FOLDER))
 WINDOWS = os.name == "nt"
 SETUP_OK = (("Ethernet", "pass", ""), ("Default routes", "pass", ""), ("Firewall", "pass", ""))
 ADAPTER_ID = "243E8649-DD75-47EB-9DDE-43F543302F3F"
+BUILD_ID = "3178db8 (2026-11-10)"
 
 
 @functools.lru_cache(maxsize=None)
@@ -93,6 +94,7 @@ class MainWindowTests(unittest.TestCase):
         self.replace(app, "run_firewall", fake_firewall)
         self.replace(app, "check_ethernet", lambda host: ("pass", ""))
         self.replace(app.SwitchGui, "_open_session_log", lambda gui: (None, None))
+        self.replace(app, "build_id", lambda: BUILD_ID)
         # A hidden window cannot take the modal grab.
         self.replace(switch2_dialogs, "show_dialog", lambda window, root: None)
         self.replace(switch2_dialogs, "list_other_adapters_with_default_route",
@@ -172,6 +174,11 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(str(self.gui.sequence_button["state"]), "disabled")
         self.hold_firewall.set()
         self.wait_until_idle()
+
+    def test_window_title_and_activity_log_name_the_build(self):
+        self.assertTrue(self.root.title().endswith(f"build {BUILD_ID}"), self.root.title())
+        self.wait_until(lambda: f"Build {BUILD_ID}." in self.gui.log_view.get("1.0", "end"))
+        self.assertIn(f"Build:     {BUILD_ID}", self.gui.build_diagnostics_report())
 
     def test_link_messages_are_coloured_by_state(self):
         self.gui.log("Ethernet connected")
