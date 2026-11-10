@@ -216,6 +216,37 @@ running in access-point (bridge) mode with no internet cable, plugged
 into a second wired adapter on the PC (for example a USB Ethernet
 adapter). The Switch 2 joins that access point's Wi-Fi.
 
+Why not the PC's own Wi-Fi card? A Wi-Fi card in a PC normally joins a
+network that something else broadcasts. To host a network itself, its
+driver must support access-point ("hosted network") mode, and many
+current cards, including the Intel Wi-Fi 7 BE200, report that they do
+not. Windows Mobile Hotspot does broadcast on such cards, but it is built
+on Internet Connection Sharing: whatever joins it gets the PC's internet,
+and that sharing is controlled by Windows, not by this app. That is the
+opposite of an offline network, so this app does not use it.
+
+Ways to get the Switch 2 onto an offline network:
+
+  Direct cable (the normal mode)   No extra hardware. The Switch 2 is
+                                   wired to the PC through the dock, and
+                                   the PC has no internet while the
+                                   profile is applied.
+  Access point box (recommended)   A small Wi-Fi access point set to
+                                   access-point or bridge mode (routing,
+                                   NAT and DHCP off) with no internet
+                                   cable, plugged into a second wired
+                                   adapter on the PC such as a USB
+                                   Ethernet adapter. The PC keeps its
+                                   internet, and the isolation comes from
+                                   the wiring, not from Windows settings.
+  USB Wi-Fi dongle with AP mode    Cheaper, but it depends on the dongle's
+                                   own driver and software, and Windows 11
+                                   has dropped most hosted-network support.
+                                   Check that a specific model still works
+                                   on Windows 11 before buying.
+  Windows Mobile Hotspot           Not supported by this app, for the
+                                   reason above.
+
 Turn the mode on in Advanced settings. While it is on:
 
 - The Setup check expects the internet route to stay on another adapter
