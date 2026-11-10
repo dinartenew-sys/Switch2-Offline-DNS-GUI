@@ -1,5 +1,6 @@
 import os
 import queue
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,8 +14,11 @@ import ctypes
 def request_admin():
     """Re-launch the script with admin privileges if not already running as admin."""
     if not ctypes.windll.shell32.IsUserAnAdmin():
-        # Re-run the script with admin privileges
-        ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, " ".join(sys.argv), None, 1)
+        # A built exe is its own interpreter, so argv[0] is not a script to pass on.
+        arguments = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+        ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", sys.executable, subprocess.list2cmdline(arguments), None, 1
+        )
         sys.exit()
 
 request_admin()
@@ -89,6 +93,8 @@ class SwitchGui:
         # and to tell whether any GUI firewall rule is still present.
         self.setup_results = {}
         self.firewall_rules_active = None
+        # Set when a Setup check is asked for while one is still reading Windows.
+        self.setup_refresh_queued = False
 
         # "Run full sequence" chains Add firewall rules -> Start server -> Run
         # PC self-test through the normal operations below; it never touches
@@ -107,8 +113,8 @@ class SwitchGui:
 
         # Blocked DNS queries seen from the Switch 2 this session, grouped by
         # (hostname, qtype) with a running count and last-seen time, and the
-        # DNS/HTTP timestamps of the Switch's own wired test (for the summary
-        # line) - both reset at the start of each server run.
+        # DNS/HTTP timestamps of the Switch's own wired test (for the "Wired
+        # test confirmed" log line) - both reset at the start of each server run.
         self.blocked_dns = {}
         self.wired_test_times = {}
         self.log_line_count = 0
@@ -353,7 +359,9 @@ class SwitchGui:
         self.setup_button.configure(state="normal" if can_change_rules else "disabled")
         for control in (self.firewall_add, self.firewall_remove):
             control.configure(state="normal" if can_change_rules else "disabled")
-        can_run_sequence = can_start and self.setup_results.get("Ethernet", ("unknown", ""))[0] == "pass"
+        # The sequence opens with Add firewall rules, so it waits for a running firewall request.
+        can_run_sequence = (can_start and can_change_rules
+                            and self.setup_results.get("Ethernet", ("unknown", ""))[0] == "pass")
         self.sequence_button.configure(
             state="normal" if can_run_sequence else "disabled",
             text="Running sequence…" if sequence_lock else "Run full sequence",
@@ -452,7 +460,9 @@ class SwitchGui:
         view.configure(state="normal")
         for stamp, line in lines:
             view.insert("end", f"{stamp}  ", "time")
-            tag = "console" if line.startswith((f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:")) else ()
+            tag = "console" if line.startswith(
+                (f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:", "Wired test confirmed")
+            ) else ()
             view.insert("end", f"{line}\n", tag)
             self.log_line_count += 1
             # Add to log buffer for export
@@ -569,6 +579,10 @@ class SwitchGui:
         threading.Thread(target=run, daemon=True).start()
 
     def refresh_setup(self):
+        if "preflight" in self.pending:
+            # The running check may have read Windows before the change that asked for this one.
+            self.setup_refresh_queued = True
+            return
         for status, detail in self.setup_rows.values():
             status.configure(text="CHECKING", fg=MUTED)
             detail.configure(text="Reading Windows settings…")
@@ -748,46 +762,17 @@ class SwitchGui:
 
         self.work("lan", update_adapter)
 
-    def show_console_activity(self, session, protocol, stamp, label=None):
-        if session is not self.session:
-            return
-        if protocol in self.console_steps:
-            message = {"dns": "Request received", "http": "Reply sent"}[protocol]
-            self.console_steps[protocol].configure(text=f"{message} at {stamp}", fg=ACCENT)
-            self.console_hint.configure(text=f"Traffic from Switch 2 at {self.switch_ip}.", fg=MUTED)
-            self.wired_test_times[protocol] = stamp
-            self.update_wired_summary()
-        else:
-            # A listen-only diagnostic port saw traffic. This only confirms what
-            # else the console tried - it never answers, and it does not affect
-            # the DNS/HTTP status above.
-            parts = protocol.split(":")
-            detail = f"{parts[1].upper()} {parts[2]}" if len(parts) == 3 else protocol
-            note = f" ({label})" if label else ""
-            self.console_hint.configure(
-                text=f"Also saw {detail}{note} traffic from {self.switch_ip} at {stamp} - not answered.",
-                fg=AMBER,
-            )
-
-    def update_wired_summary(self):
-        """Fixed-position summary of the Switch's own wired test, built from
-        the two timestamps the console-activity steps above already show -
-        this never does a new Windows read, it just restates them together.
+    def show_console_activity(self, session, protocol, stamp):
+        """Log once per server run, when the Switch's own DNS request and the
+        HTTP reply to it have both been seen.
         """
-        dns_stamp = self.wired_test_times.get("dns")
-        http_stamp = self.wired_test_times.get("http")
-        if dns_stamp and http_stamp:
-            self.wired_summary.configure(
-                text=f"Wired test confirmed — DNS request at {dns_stamp}, HTTP reply at {http_stamp}.",
-                fg=ACCENT,
-            )
-        elif dns_stamp:
-            self.wired_summary.configure(
-                text=f"DNS request seen at {dns_stamp}. Waiting for the HTTP reply.", fg=AMBER
-            )
-        elif http_stamp:
-            self.wired_summary.configure(
-                text=f"HTTP reply sent at {http_stamp}. Waiting for the DNS request.", fg=AMBER
+        if session is not self.session or protocol in self.wired_test_times:
+            return
+        self.wired_test_times[protocol] = stamp
+        if len(self.wired_test_times) == 2:
+            self.log(
+                f"Wired test confirmed — DNS request at {self.wired_test_times['dns']}, "
+                f"HTTP reply at {self.wired_test_times['http']}."
             )
 
     def show_blocked_dns(self, session, hostname, qtype, outcome, stamp):
@@ -823,18 +808,15 @@ class SwitchGui:
     def start(self):
         self.status.configure(text="STARTING SERVER", fg=AMBER)
         self.check_status.configure(text="PC self-test pending", fg=MUTED)
-        self.console_hint.configure(text=f"Waiting for Switch 2 at {self.switch_ip}.", fg=MUTED)
-        for step in self.console_steps.values():
-            step.configure(text="Waiting", fg=MUTED)
         self.wired_test_times = {}
-        self.wired_summary.configure(text="Waiting for the Switch 2's wired test.", fg=MUTED)
         self.blocked_dns = {}
         session = self.session = object()
 
         def console_activity(protocol, client_ip, label=None):
-            if client_ip == self.switch_ip:
+            # Traffic on a listen-only diagnostic port is already in the responder's own log line.
+            if client_ip == self.switch_ip and protocol in ("dns", "http"):
                 stamp = datetime.now().strftime("%H:%M:%S")
-                self.events.put(("console", (session, protocol, stamp, label)))
+                self.events.put(("console", (session, protocol, stamp)))
 
         def blocked_dns_event(hostname, qtype, client_ip, outcome):
             if client_ip == self.switch_ip:
@@ -914,13 +896,11 @@ class SwitchGui:
             )
             if not result:
                 self.session = None
-                self.console_hint.configure(text="Start the server to watch for the Switch 2.", fg=MUTED)
         elif operation == "stop":
             if result or self.closing:
                 self.responders = None
             if result:
                 self.check_status.configure(text="PC self-test pending", fg=MUTED)
-                self.console_hint.configure(text="Server stopped. Last activity shown below.", fg=MUTED)
             self.status.configure(
                 text="SERVER STOPPED" if result else "STOP FAILED", fg=MUTED if result else RED
             )
@@ -932,7 +912,11 @@ class SwitchGui:
                 )
             self.test_cancel = None
         elif operation == "preflight":
-            self.show_setup(result)
+            if self.setup_refresh_queued and not self.closing:
+                self.setup_refresh_queued = False
+                self.refresh_setup()
+            else:
+                self.show_setup(result)
         elif operation == "lan_adapters":
             if self.lan_dialog is not None:
                 self.lan_dialog.show_adapters(result)

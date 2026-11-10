@@ -390,6 +390,8 @@ class OtherAdaptersDialog:
         button(row, button_text, lambda: self.toggle(adapter_id, name, action)).pack(side="right")
 
     def toggle(self, adapter_id, name, action):
+        if self.busy:
+            return
         self.set_busy(True)
         self.pending_toggle = (action, adapter_id, name)
         self.feedback.configure(

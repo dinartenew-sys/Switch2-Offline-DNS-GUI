@@ -66,6 +66,10 @@ ERRORS = {
     52: "Windows timed out while renewing Ethernet IPv4.",
 }
 
+# The helper renews DHCP only after a restore or cleanup has itself completed, so for
+# those two actions these codes mean the settings changed and only the router address is missing.
+NO_ROUTER_ADDRESS = {50, 51, 52}
+
 PENDING = {
     ("apply", 40): "CIVSWITCH LAN settings were saved. Waiting for Windows to activate 192.168.77.1/24.",
     ("restore", 41): "Previous IPv4 settings were saved. Retry Restore previous settings after the adapter reconnects.",
@@ -127,7 +131,9 @@ def list_lan_adapters() -> tuple[LanAdapter, ...]:
     return tuple(sorted(adapters, key=lambda adapter: (adapter.status != "Up", adapter.name.casefold())))
 
 
-def run_lan(action: str, adapter_id: str, log: Callable[[str], None]) -> LanStatus:
+def run_lan(
+    action: str, adapter_id: str, log: Callable[[str], None], *, retry_restore: bool = True
+) -> LanStatus:
     """Request a LAN operation for one wired adapter."""
     if action not in {"apply", "restore", "renew", "cleanup"}:
         raise ValueError(f"Unsupported LAN action: {action}")
@@ -163,14 +169,22 @@ def run_lan(action: str, adapter_id: str, log: Callable[[str], None]) -> LanStat
             log("IPv4 renewal check finished. Checking for the router's address and gateway.")
         return "ready"
 
-    # Auto-fix: if restore fails with IPv4 conflicts, clean up and retry
-    if action == "restore" and result.returncode == 36:
+    if action in {"restore", "cleanup"} and result.returncode in NO_ROUTER_ADDRESS:
+        if action == "restore":
+            log("Restored the adapter's previous IPv4 settings. Windows has no router address yet; "
+                "connect the cable to your router.")
+        else:
+            log("IPv4 cleanup complete. Extra addresses removed.")
+        return "ready"
+
+    # Auto-fix: if restore fails with IPv4 conflicts, clean up and retry once.
+    # A second failure is reported, so a problem cleanup cannot fix does not loop.
+    if action == "restore" and result.returncode == 36 and retry_restore:
         log("Detected conflicting IPv4 addresses. Auto-fixing and retrying restore…")
         cleanup_result = run_lan("cleanup", adapter_id, log)
         if cleanup_result == "ready":
             log("IPv4 fixed. Retrying restore…")
-            retry_result = run_lan("restore", adapter_id, log)
-            return retry_result
+            return run_lan("restore", adapter_id, log, retry_restore=False)
         return "failed"
 
     pending = PENDING.get((action, result.returncode))

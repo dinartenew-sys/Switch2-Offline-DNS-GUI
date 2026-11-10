@@ -105,11 +105,11 @@ try {
     try {
         if ($Action -eq 'disable') {
             if ($adapter.Status -eq 'Disabled') { exit 0 }
-            Disable-NetAdapter -InterfaceGuid $adapter.InterfaceGuid -Confirm:$false -ErrorAction Stop
+            Disable-NetAdapter -InputObject $adapter -Confirm:$false -ErrorAction Stop
         }
         else {
             if ($adapter.Status -ne 'Disabled') { exit 0 }
-            Enable-NetAdapter -InterfaceGuid $adapter.InterfaceGuid -Confirm:$false -ErrorAction Stop
+            Enable-NetAdapter -InputObject $adapter -Confirm:$false -ErrorAction Stop
         }
         exit 0
     }

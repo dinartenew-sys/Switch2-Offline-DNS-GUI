@@ -57,6 +57,48 @@ class LanTests(unittest.TestCase):
         self.assertEqual(actions, ["restore", "cleanup"])
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_restore_conflict_is_retried_only_once(self):
+        results = [helper_result(36), helper_result(0), helper_result(36)]
+        actions = []
+
+        def fake_helper(script, *args, **kwargs):
+            actions.append(args[1])
+            return results.pop(0)
+
+        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
+            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
+
+        self.assertEqual(outcome, "failed")
+        self.assertEqual(actions, ["restore", "cleanup", "restore"])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_restore_is_ready_when_only_the_router_address_is_missing(self):
+        for code in (50, 51, 52):
+            with self.subTest(code=code), \
+                    mock.patch("switch2_lan.run_helper", return_value=helper_result(code)):
+                self.assertEqual(run_lan("restore", ADAPTER_ID, lambda line: None), "ready")
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_restore_is_retried_when_cleanup_only_lacks_a_router_address(self):
+        results = [helper_result(36), helper_result(52), helper_result(0)]
+        actions = []
+
+        def fake_helper(script, *args, **kwargs):
+            actions.append(args[1])
+            return results.pop(0)
+
+        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
+            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
+
+        self.assertEqual(outcome, "ready")
+        self.assertEqual(actions, ["restore", "cleanup", "restore"])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_renew_request_still_reports_a_failed_renewal(self):
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(51)):
+            self.assertEqual(run_lan("renew", ADAPTER_ID, lambda line: None), "failed")
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
     def test_apply_pending_activation_is_reported_as_pending(self):
         with mock.patch("switch2_lan.run_helper", return_value=helper_result(40)):
             self.assertEqual(run_lan("apply", ADAPTER_ID, lambda line: None), "pending")

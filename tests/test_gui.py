@@ -1,0 +1,187 @@
+"""Offline tests for the main window. Windows reads and the elevated helpers are
+replaced with fakes and the window stays hidden, so no adapter, firewall rule, or
+UAC prompt is touched. The server test binds only to 127.0.0.1 on free high ports.
+
+Run from the app folder:  python -m unittest discover -s tests
+"""
+import functools
+import importlib.machinery
+import importlib.util
+import os
+import socket
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+APP_FOLDER = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP_FOLDER))
+
+WINDOWS = os.name == "nt"
+SETUP_OK = (("Ethernet", "pass", ""), ("Default routes", "pass", ""), ("Firewall", "pass", ""))
+ADAPTER_ID = "243E8649-DD75-47EB-9DDE-43F543302F3F"
+
+
+@functools.lru_cache(maxsize=None)
+def load_gui():
+    """Import the .pyw without letting it relaunch itself as administrator."""
+    import ctypes
+
+    loader = importlib.machinery.SourceFileLoader(
+        "switch2_gui", str(APP_FOLDER / "Switch2_Offline_DNS_GUI.pyw")
+    )
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with mock.patch.object(ctypes.windll.shell32, "IsUserAnAdmin", return_value=1):
+        loader.exec_module(module)
+    return module
+
+
+def free_port(kind):
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@unittest.skipUnless(WINDOWS, "the GUI is Windows-only")
+class RelaunchTests(unittest.TestCase):
+    def test_relaunch_as_administrator_keeps_a_script_path_with_spaces_whole(self):
+        import ctypes
+
+        app = load_gui()
+        script = r"C:\Folder With Spaces\Switch2_Offline_DNS_GUI.pyw"
+        shell32 = ctypes.windll.shell32
+        with mock.patch.object(shell32, "IsUserAnAdmin", return_value=0), \
+                mock.patch.object(shell32, "ShellExecuteW") as launch, \
+                mock.patch.object(sys, "argv", [script]), \
+                self.assertRaises(SystemExit):
+            app.request_admin()
+        self.assertEqual(launch.call_args.args[3], f'"{script}"')
+
+
+@unittest.skipUnless(WINDOWS, "the GUI is Windows-only")
+class MainWindowTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+
+        import switch2_dialogs
+
+        app = load_gui()
+        self.setup_checks = 0
+        self.adapter_requests = []
+        self.callback_errors = []
+        self.hold_setup_check = threading.Event()
+        self.hold_firewall = threading.Event()
+        self.hold_setup_check.set()
+        self.hold_firewall.set()
+
+        def fake_setup_check(*args, **kwargs):
+            self.setup_checks += 1
+            self.hold_setup_check.wait(10)
+            return SETUP_OK
+
+        def fake_firewall(action, log):
+            self.hold_firewall.wait(10)
+            return True
+
+        def fake_adapter_action(action, adapter_id, log):
+            self.adapter_requests.append(action)
+            return True
+
+        self.replace(app, "run_preflight", fake_setup_check)
+        self.replace(app, "run_firewall", fake_firewall)
+        self.replace(app, "check_ethernet", lambda host: ("pass", ""))
+        self.replace(app.SwitchGui, "_open_session_log", lambda gui: (None, None))
+        # A hidden window cannot take the modal grab.
+        self.replace(switch2_dialogs, "show_dialog", lambda window, root: None)
+        self.replace(switch2_dialogs, "list_other_adapters_with_default_route",
+                     lambda host: ((ADAPTER_ID, "Wi-Fi", "Up"),))
+        self.replace(switch2_dialogs, "run_adapter_action", fake_adapter_action)
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.report_callback_exception = lambda kind, error, trace: self.callback_errors.append(error)
+        self.gui = app.SwitchGui(
+            self.root, host="127.0.0.1", switch_ip="127.0.0.1",
+            dns_port=free_port(socket.SOCK_DGRAM), http_port=free_port(socket.SOCK_STREAM),
+        )
+        self.gui.diagnostic_enabled = False
+        self.wait_until_idle()
+
+    def tearDown(self):
+        self.hold_setup_check.set()
+        self.hold_firewall.set()
+        if self.gui.responders is not None:
+            self.gui.responders.close()
+        # The window's 60 ms event timer would otherwise fire inside the next test's window.
+        for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            self.root.after_cancel(timer)
+        self.root.destroy()
+
+    def replace(self, target, name, new):
+        patcher = mock.patch.object(target, name, new)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def wait_until(self, done, timeout=10):
+        """Run the window's own event loop until `done()`; an error in it fails the test."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.callback_errors:
+                raise self.callback_errors[0]
+            if done():
+                return
+            self.assertLess(time.monotonic(), deadline, "timed out waiting for the window")
+            self.root.update()
+            time.sleep(0.01)
+
+    def wait_until_idle(self):
+        self.wait_until(lambda: not self.gui.pending)
+
+    def test_start_server_listens_and_confirms_the_wired_test(self):
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "SERVER RUNNING")
+
+        # The self-test arrives from the address configured here as the Switch 2.
+        self.gui.test()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.check_status["text"], "PC self-test passed")
+        self.wait_until(lambda: "Wired test confirmed" in self.gui.log_view.get("1.0", "end"))
+
+        self.gui.stop()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "SERVER STOPPED")
+
+    def test_setup_check_requested_during_a_running_one_runs_after_it(self):
+        before = self.setup_checks
+        self.hold_setup_check.clear()
+        self.gui.refresh_setup()
+        self.gui.refresh_setup()
+        self.hold_setup_check.set()
+        self.wait_until_idle()
+        self.assertEqual(self.setup_checks, before + 2)
+        self.assertEqual(self.gui.setup_rows["Ethernet"][0]["text"], "OK")
+
+    def test_full_sequence_waits_for_a_running_firewall_request(self):
+        self.assertEqual(str(self.gui.sequence_button["state"]), "normal")
+        self.hold_firewall.clear()
+        self.gui.firewall("remove")
+        self.assertEqual(str(self.gui.sequence_button["state"]), "disabled")
+        self.hold_firewall.set()
+        self.wait_until_idle()
+
+    def test_second_disable_click_is_ignored_while_the_first_is_running(self):
+        self.gui.open_other_adapters()
+        self.wait_until_idle()
+        dialog = self.gui.adapters_dialog
+        dialog.toggle(ADAPTER_ID, "Wi-Fi", "disable")
+        dialog.toggle(ADAPTER_ID, "Wi-Fi", "disable")
+        self.wait_until_idle()
+        self.assertEqual(self.adapter_requests, ["disable"])
+        self.assertEqual(self.gui.toggled_adapters, {ADAPTER_ID: "Wi-Fi"})
+
+
+if __name__ == "__main__":
+    unittest.main()
