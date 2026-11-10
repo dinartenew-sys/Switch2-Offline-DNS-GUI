@@ -32,6 +32,7 @@ from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
 from switch2_preflight import check_ethernet, read_lan_ipv4, run_preflight
 from switch2_self_test import run_checks
+from switch2_link import start_link_watch
 from switch2_log_utils import LogExporter, LogBuffer
 
 
@@ -138,6 +139,7 @@ class SwitchGui:
         self.log("Ready. Connect the PC directly to the Switch 2 dock over Ethernet.")
         if self.log_path is not None:
             self.log(f"Session log: {self.log_path}")
+        self.link_watch_stop = start_link_watch(self.log)
         root.after(60, self.process_events)
         self.refresh_setup()
 
@@ -1025,6 +1027,7 @@ class SwitchGui:
         if self.closing:
             return
         self.closing = True
+        self.link_watch_stop.set()
         self.sequence_active = None
         self.stop_router_watch()
         self.refresh_buttons()
