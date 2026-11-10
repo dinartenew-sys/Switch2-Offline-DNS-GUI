@@ -20,7 +20,7 @@ from switch2_link import (  # noqa: E402
 )
 
 WINDOWS = os.name == "nt"
-DOWN_MESSAGE = "Ethernet disconnected. Check the cable and that the dock is on."
+DOWN_MESSAGE = "Ethernet disconnected. Check the PC's cable and that the dock or router is on."
 UP_MESSAGE = "Ethernet connected"
 SWITCH_IP = "192.168.77.2"
 REACHABLE = f"Switch 2 reachable at {SWITCH_IP}."

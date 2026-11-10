@@ -114,7 +114,7 @@ def _ethernet(adapters, host):
         if len(saved) == 1:
             name = saved[0]["name"]
             if saved[0]["status"] != "Up":
-                return "warn", f"{host} is saved on {name}. Check the cable and wake the dock."
+                return "warn", f"{host} is saved on {name}. Check the cable and that the dock or router is on."
             return "warn", f"{host} is saved on {name}. Waiting for Windows to activate it."
         if len(saved) > 1:
             return "fail", f"{host} is saved on multiple adapters. Use it on the wired adapter only."
@@ -132,7 +132,7 @@ def _ethernet(adapters, host):
     if address["prefix"] != 24:
         return "fail", f"{name} has {host}/{address['prefix']}. Use subnet mask 255.255.255.0."
     if adapter["status"] != "Up":
-        return "fail", f"{name} has {host}/24 but is {adapter['status'].lower()}. Check the cable and dock."
+        return "fail", f"{name} has {host}/24 but is {adapter['status'].lower()}. Check the cable and that the dock or router is on."
     state = address.get("state")
     if state == "Tentative":
         return "warn", f"Windows is checking {host}/24 on {name}. Refresh in a few seconds."

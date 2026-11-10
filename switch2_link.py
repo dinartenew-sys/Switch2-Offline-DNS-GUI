@@ -183,7 +183,7 @@ def link_changes(previous, current):
         if is_up:
             messages.append("Ethernet connected")
         else:
-            messages.append("Ethernet disconnected. Check the cable and that the dock is on.")
+            messages.append("Ethernet disconnected. Check the PC's cable and that the dock or router is on.")
     return messages
 
 
