@@ -59,7 +59,8 @@ What's new in v3.8
 
 Before starting
 ---------------
-Connect the PC directly to the Switch 2 dock over Ethernet. Disconnect
+Connect the PC to the Switch 2 over Ethernet, either through the dock or
+through a router whose Wi-Fi the Switch 2 joins. Disconnect
 Wi-Fi, VPN, and other internet routes. Keep Windows Internet Connection
 Sharing and network bridging off.
 
@@ -95,7 +96,7 @@ you can apply the profile in the same window. On a direct cable a
 DHCP adapter can display a 169.254.x.x address until you apply the profile.
 
 1. With the server stopped, click CIVSWITCH LAN settings in the GUI.
-2. Choose the PC Ethernet adapter connected directly to the dock.
+2. Choose the PC Ethernet adapter connected to the dock or router.
 3. Click Apply CIVSWITCH LAN settings and approve the Windows prompt.
    The app saves the selected adapter's previous IPv4 settings first.
 4. Close the LAN settings window and check Ethernet and Default routes

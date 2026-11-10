@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from switch2_link import link_changes, read_wired_links, watch_wired_links  # noqa: E402
 
 WINDOWS = os.name == "nt"
-DOWN_MESSAGE = "Ethernet disconnected. Check the cable and that the dock is on."
+DOWN_MESSAGE = "Ethernet disconnected. Check the PC's cable and that the dock or router is on."
 UP_MESSAGE = "Ethernet connected"
 
 
