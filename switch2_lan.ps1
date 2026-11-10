@@ -1,55 +1,19 @@
 #Requires -Version 5.1
+# -Elevated is accepted but unused: the app runs as administrator and older command lines still pass it.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Elevated')]
 param(
     [Parameter(Mandatory)]
     [ValidateSet('apply', 'restore', 'renew', 'cleanup')]
     [string]$Action,
     [Parameter(Mandatory)]
     [Guid]$AdapterId,
-    [ValidatePattern('^CivSwitchLan-[a-f0-9]{32}$')]
-    [string]$DetailPipe,
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
+# Python decodes this helper's stderr as UTF-8.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $id = $AdapterId.ToString('D')
-. (Join-Path $PSScriptRoot 'ipc.ps1')
-
-if (-not $Elevated) {
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $pipe = $null
-    try {
-        # Use the same, fully qualified script path even when it contains spaces.
-        $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-            '-File', ('"{0}"' -f $PSCommandPath), '-Action', $Action, '-AdapterId', $id, '-Elevated')
-        try {
-            $pipeName = 'CivSwitchLan-' + [Guid]::NewGuid().ToString('N')
-            $pipe = New-LanDetailPipe $pipeName
-            if ($null -ne $pipe) { $arguments += @('-DetailPipe', $pipeName) }
-        }
-        catch {}
-        $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') `
-            -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru
-        if ($null -ne $pipe) {
-            try {
-                $message = Read-LanDetailPipe $pipe
-                if ($message) { [Console]::Error.WriteLine($message) }
-            }
-            catch {}
-        }
-        exit $process.ExitCode
-    }
-    catch {
-        for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
-            if ($cause -is [System.ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 1223) {
-                exit 10
-            }
-        }
-        exit 11
-    }
-    finally {
-        if ($null -ne $pipe) { $pipe.Server.Dispose() }
-    }
-}
 
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -61,7 +25,6 @@ $targetMask = '255.255.255.0'
 $backupKey = 'SOFTWARE\CivSwitchLan'
 $ipv4Key = 'SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $AdapterId.ToString('B')
 $netsh = Join-Path ([Environment]::SystemDirectory) 'netsh.exe'
-$script:lanDetails = [Collections.Generic.List[string]]::new()
 
 function Get-SelectedAdapter {
     $adapters = @(Get-NetAdapter -Physical | Where-Object {
@@ -417,7 +380,6 @@ function Confirm-ConfigurationApplied($Expected, [uint32]$Index) {
 function Write-Detail($Message) {
     $text = if ($Message -is [Management.Automation.ErrorRecord]) { $Message.Exception.Message }
         else { [string]$Message }
-    if ($null -ne $script:lanDetails) { $script:lanDetails.Add($text) }
     [Console]::Error.WriteLine($text)
 }
 
@@ -668,5 +630,4 @@ finally {
     if ($null -ne $registry) { $registry.Dispose() }
     if ($locked) { $mutex.ReleaseMutex() }
     if ($null -ne $mutex) { $mutex.Dispose() }
-    if ($DetailPipe -and $script:lanDetails.Count) { Send-LanDetailPipe $DetailPipe $script:lanDetails }
 }

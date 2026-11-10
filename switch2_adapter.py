@@ -38,7 +38,7 @@ def run_adapter_action(action: str, adapter_id: str, log: Callable[[str], None])
         log("Adapter actions are available on Windows.")
         return False
 
-    log(f"Waiting for Windows administrator approval to {action} the adapter\u2026")
+    log(f"Asking Windows to {action} the adapter\u2026")
     try:
         result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id)
     except OSError as error:
