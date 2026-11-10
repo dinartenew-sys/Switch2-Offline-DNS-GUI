@@ -173,6 +173,14 @@ class MainWindowTests(unittest.TestCase):
         self.hold_firewall.set()
         self.wait_until_idle()
 
+    def test_link_messages_are_coloured_by_state(self):
+        self.gui.log("Ethernet connected")
+        self.gui.log("Ethernet disconnected. Check the cable and that the dock is on.")
+        self.wait_until(lambda: self.gui.log_view.tag_ranges("link_down"))
+        self.assertTrue(self.gui.log_view.tag_ranges("link_up"))
+        self.assertEqual(str(self.gui.log_view.tag_cget("link_up", "foreground")), "#66E0CA")
+        self.assertEqual(str(self.gui.log_view.tag_cget("link_down", "foreground")), "#FFABAB")
+
     def test_second_disable_click_is_ignored_while_the_first_is_running(self):
         self.gui.open_other_adapters()
         self.wait_until_idle()

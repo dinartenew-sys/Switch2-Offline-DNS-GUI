@@ -46,6 +46,8 @@ MAX_LOG_SESSIONS = 20
 FOOTER_TEXT = "Run the wired connection test on the Switch 2 to confirm its result."
 
 
+# Link messages from switch2_link.py, coloured like the setup states they describe.
+LINK_LINE_TAGS = (("Ethernet connected", "link_up"), ("Ethernet disconnected", "link_down"))
 SETUP_ROWS = ("Ethernet", "Default routes", "Firewall")
 SETUP_STATES = {
     "pass": ("OK", ACCENT),
@@ -260,6 +262,8 @@ class SwitchGui:
         self.log_view.pack(side="left", fill="both", expand=True)
         self.log_view.tag_configure("time", foreground="#9AAEC3")
         self.log_view.tag_configure("console", foreground=ACCENT)
+        self.log_view.tag_configure("link_up", foreground=ACCENT)
+        self.log_view.tag_configure("link_down", foreground=RED)
 
     def build_setup(self, body):
         sidebar = tk.Frame(body, bg=PANEL, padx=0, pady=0)
@@ -464,7 +468,7 @@ class SwitchGui:
             view.insert("end", f"{stamp}  ", "time")
             tag = "console" if line.startswith(
                 (f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:", "Wired test confirmed")
-            ) else ()
+            ) else next((name for prefix, name in LINK_LINE_TAGS if line.startswith(prefix)), ())
             view.insert("end", f"{line}\n", tag)
             self.log_line_count += 1
             # Add to log buffer for export

@@ -100,9 +100,9 @@ def link_changes(previous, current):
         if name not in previous or previous[name] == is_up:
             continue
         if is_up:
-            messages.append(f"Ethernet connected on {name}.")
+            messages.append("Ethernet connected")
         else:
-            messages.append(f"Ethernet disconnected from {name}. Check the cable and that the dock is on.")
+            messages.append("Ethernet disconnected. Check the cable and that the dock is on.")
     return messages
 
 
