@@ -45,10 +45,17 @@ ROUTER_CHECK_INTERVAL = 4
 ROUTER_CHECK_LIMIT = 180
 MAX_LOG_SESSIONS = 20
 FOOTER_TEXT = "Run the wired connection test on the Switch 2 to confirm its result."
+# Windows needs a moment after the cable goes in before the address is usable.
+LINK_SETTLE_MS = 2000
 
 
-# Link messages from switch2_link.py, coloured like the setup states they describe.
-LINK_LINE_TAGS = (("Ethernet connected", "link_up"), ("Ethernet disconnected", "link_down"))
+# Link and console messages from switch2_link.py, coloured like the setup states they describe.
+LINK_LINE_TAGS = (
+    ("Ethernet connected", "link_up"),
+    ("Ethernet disconnected", "link_down"),
+    ("Switch 2 reachable", "link_up"),
+    ("Switch 2 no longer answers", "link_down"),
+)
 SETUP_ROWS = ("Ethernet", "Default routes", "Firewall")
 SETUP_STATES = {
     "pass": ("OK", ACCENT),
@@ -86,6 +93,10 @@ class SwitchGui:
         self.router_watch = None
         self.router_dialog = None
         self.closing = False
+        self.link_refresh_timer = None
+        # Set while the Setup check shows the LAN profile active: the link
+        # watcher pings the Switch 2 only then.
+        self.switch_probe_wanted = threading.Event()
 
         # Local-only responder settings (Advanced settings dialog); changing
         # these never touches Windows Firewall or the Ethernet adapter.
@@ -143,7 +154,10 @@ class SwitchGui:
         if self.log_path is not None:
             self.log(f"Session log: {self.log_path}")
         self.log(f"Build {build_id()}.")
-        self.link_watch_stop = start_link_watch(self.log)
+        self.link_watch_stop = start_link_watch(
+            self.log, on_change=lambda is_up: self.events.put(("link", is_up)),
+            switch_ip=self.switch_ip, probe_wanted=self.switch_probe_wanted,
+        )
         root.after(60, self.process_events)
         self.refresh_setup()
 
@@ -449,6 +463,8 @@ class SwitchGui:
                 if value is not None:
                     self.firewall_rules_active = bool(value)
                 self.refresh_cleanup_banner()
+            elif kind == "link":
+                self.link_changed(value)
             elif kind == "router_timeout":
                 generation, watch = value
                 if (generation is self.ip_generation and watch is self.router_watch and not watch.is_set()
@@ -604,6 +620,22 @@ class SwitchGui:
             on_firewall=lambda present: self.events.put(("firewall_state", present)),
         ))
 
+    def link_changed(self, is_up):
+        if self.link_refresh_timer is not None:
+            self.root.after_cancel(self.link_refresh_timer)
+            self.link_refresh_timer = None
+        if is_up:
+            self.link_refresh_timer = self.root.after(LINK_SETTLE_MS, self.refresh_after_link)
+        else:
+            self.refresh_after_link()
+
+    def refresh_after_link(self):
+        self.link_refresh_timer = None
+        # The LAN dialog runs its own check once its apply or restore finishes.
+        if self.closing or "lan" in self.pending:
+            return
+        self.refresh_setup()
+
     def report_lan_ipv4(self, generation, adapter_id):
         read_at = monotonic()
         try:
@@ -698,6 +730,10 @@ class SwitchGui:
     def show_setup(self, checks):
         results = {name: (state, detail) for name, state, detail in checks or ()}
         self.setup_results = results
+        if results.get("Ethernet", ("unknown", ""))[0] == "pass":
+            self.switch_probe_wanted.set()
+        else:
+            self.switch_probe_wanted.clear()
         for name, (status, detail) in self.setup_rows.items():
             state, message = results.get(name, ("unknown", "Windows did not return this check."))
             badge, color = SETUP_STATES.get(state, SETUP_STATES["unknown"])
