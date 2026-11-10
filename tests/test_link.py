@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from switch2_link import link_changes, read_wired_links, watch_wired_links  # noqa: E402
 
 WINDOWS = os.name == "nt"
-DOWN_MESSAGE = "Ethernet disconnected from Ethernet. Check the cable and that the dock is on."
-UP_MESSAGE = "Ethernet connected on Ethernet."
+DOWN_MESSAGE = "Ethernet disconnected. Check the cable and that the dock is on."
+UP_MESSAGE = "Ethernet connected"
 
 
 class LinkChangeTests(unittest.TestCase):
