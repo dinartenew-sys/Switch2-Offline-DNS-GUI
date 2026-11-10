@@ -110,6 +110,7 @@ class MainWindowTests(unittest.TestCase):
         self.wait_until_idle()
 
     def tearDown(self):
+        self.gui.link_watch_stop.set()
         self.hold_setup_check.set()
         self.hold_firewall.set()
         if self.gui.responders is not None:
