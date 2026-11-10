@@ -35,7 +35,7 @@ class BuildIdTests(unittest.TestCase):
         # ";." puts the file at the root of the bundle, which is where the
         # frozen switch2_build module's __file__ points.
         script = (APP_FOLDER / "build_exe.bat").read_text(encoding="utf-8")
-        self.assertIn(f'--add-data "%~dp0build\{BUILD_ID_FILE.name};."', script)
+        self.assertIn(f'--add-data "%~dp0build\\{BUILD_ID_FILE.name};."', script)
 
 
 if __name__ == "__main__":
