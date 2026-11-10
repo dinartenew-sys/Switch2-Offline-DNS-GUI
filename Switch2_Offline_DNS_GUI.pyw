@@ -139,7 +139,7 @@ class SwitchGui:
         root.minsize(1040, 680)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.build()
-        self.log("Ready. Connect the PC directly to the Switch 2 dock over Ethernet.")
+        self.log("Ready. Connect the PC to the Switch 2 over Ethernet, through the dock or the router the Switch uses.")
         if self.log_path is not None:
             self.log(f"Session log: {self.log_path}")
         self.log(f"Build {build_id()}.")
@@ -212,7 +212,7 @@ class SwitchGui:
         notice = tk.Frame(layout, bg="#30291F", padx=12, pady=8)
         notice.grid(row=2, column=0, sticky="ew", pady=(0, 11))
         label(
-            notice, "Use direct Ethernet only. Disconnect Wi-Fi and VPN, and keep bridging and "
+            notice, "Use the PC's Ethernet only. Disconnect Wi-Fi and VPN, and keep bridging and "
             "Internet Connection Sharing off.", bg="#30291F", fg=AMBER, size=9
         ).pack(anchor="w")
 
