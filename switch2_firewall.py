@@ -18,8 +18,12 @@ ERRORS = {
 }
 
 
-def run_firewall(action: str, log: Callable[[str], None]) -> bool:
-    """Add or remove only the GUI-managed rules, returning whether it succeeded."""
+def run_firewall(action: str, log: Callable[[str], None], *, interface_alias: str | None = None) -> bool:
+    """Add or remove only the GUI-managed rules, returning whether it succeeded.
+
+    interface_alias ties new rules to one adapter (dual-network mode), so the
+    listeners are never reachable through the internet-connected adapter.
+    """
     if action not in {"add", "remove"}:
         raise ValueError(f"Unsupported firewall action: {action}")
     if os.name != "nt":
@@ -29,13 +33,18 @@ def run_firewall(action: str, log: Callable[[str], None]) -> bool:
     log(f"Asking Windows to {action} the firewall rules…")
     try:
         # The firewall helper writes in the Windows code page, not UTF-8.
-        result = run_helper(__file__, "-Action", action, encoding=None)
+        arguments = ["-Action", action]
+        if action == "add" and interface_alias:
+            arguments += ["-InterfaceAlias", interface_alias]
+        result = run_helper(__file__, *arguments, encoding=None)
     except OSError as error:
         log(f"Could not start the firewall helper: {error}")
         return False
 
     if result.returncode == 0:
-        if action == "add":
+        if action == "add" and interface_alias:
+            log(f"GUI firewall rules installed (UDP 53, TCP 80) on {interface_alias} only.")
+        elif action == "add":
             log("GUI firewall rules installed (UDP 53, TCP 80).")
         else:
             log("GUI firewall rules removed.")

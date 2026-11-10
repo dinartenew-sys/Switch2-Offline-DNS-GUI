@@ -226,6 +226,16 @@ function Assert-SupportedLiveSettings($Adapter, $Config) {
     }
 }
 
+function Test-DefaultRoute([uint32]$Index) {
+    # An active default route (IPv4 or IPv6) means the adapter carries the PC's internet connection.
+    foreach ($prefix in @('0.0.0.0/0', '::/0')) {
+        $routes = @(Read-ExistingItems { Get-NetRoute -DestinationPrefix $prefix -PolicyStore ActiveStore } |
+            Where-Object { $_.InterfaceIndex -eq $Index })
+        if ($routes.Count) { return $true }
+    }
+    return $false
+}
+
 function Test-AddressInUse([string]$Address, [uint32]$Index) {
     foreach ($store in @('ActiveStore', 'PersistentStore')) {
         $owners = @(Read-ExistingItems { Get-NetIPAddress -AddressFamily IPv4 -PolicyStore $store } | Where-Object {
@@ -541,6 +551,10 @@ function Invoke-LanAction {
         }
 
         try {
+            if ($null -eq $previous -and (Test-DefaultRoute $index)) {
+                Write-Detail 'The selected adapter has a default gateway, so it carries the internet connection.'
+                return 42
+            }
             if (Test-AddressInUse $targetIp $index) { return 38 }
             $original = Read-Configuration $index
             Assert-SupportedLiveSettings $adapter $original

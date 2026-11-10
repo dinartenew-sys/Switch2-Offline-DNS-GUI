@@ -20,7 +20,8 @@ APP_FOLDER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP_FOLDER))
 
 WINDOWS = os.name == "nt"
-SETUP_OK = (("Ethernet", "pass", ""), ("Default routes", "pass", ""), ("Firewall", "pass", ""))
+SETUP_OK = (("Ethernet", "pass", ""), ("Default routes", "pass", ""), ("Isolation", "pass", ""),
+            ("Firewall", "pass", ""))
 ADAPTER_ID = "243E8649-DD75-47EB-9DDE-43F543302F3F"
 BUILD_ID = "3178db8 (2026-11-10)"
 
@@ -90,7 +91,10 @@ class MainWindowTests(unittest.TestCase):
             self.hold_setup_check.wait(10)
             return SETUP_OK
 
-        def fake_firewall(action, log):
+        self.firewall_calls = []
+
+        def fake_firewall(action, log, interface_alias=None):
+            self.firewall_calls.append((action, interface_alias))
             self.hold_firewall.wait(10)
             return True
 
@@ -101,6 +105,10 @@ class MainWindowTests(unittest.TestCase):
         self.replace(app, "run_preflight", fake_setup_check)
         self.replace(app, "run_firewall", fake_firewall)
         self.replace(app, "check_ethernet", lambda host: ("pass", ""))
+        self.isolation_results = [("pass", "ok")]
+        self.replace(app, "check_isolation",
+                     lambda host: self.isolation_results.pop(0) if len(self.isolation_results) > 1
+                     else self.isolation_results[0])
         self.replace(app.SwitchGui, "_open_session_log", lambda gui: (None, None))
         self.replace(app, "build_id", lambda: BUILD_ID)
         # A hidden window cannot take the modal grab.
@@ -211,6 +219,59 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(self.gui.log_view.tag_ranges("link_up"))
         self.assertEqual(str(self.gui.log_view.tag_cget("link_up", "foreground")), "#66E0CA")
         self.assertEqual(str(self.gui.log_view.tag_cget("link_down", "foreground")), "#FFABAB")
+
+    def test_dual_network_mode_locks_manage_and_refuses_to_start_without_isolation(self):
+        self.gui.dual_network = True
+        self.gui.refresh_buttons()
+        self.assertEqual(str(self.gui.manage_adapters_button["state"]), "disabled")
+        self.isolation_results = [("fail", "Internet Connection Sharing is on for Ethernet.")]
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "START FAILED")
+        self.wait_until(lambda: "Isolation check did not pass" in self.gui.log_view.get("1.0", "end"))
+
+    def test_dual_network_watchdog_stops_the_server_when_isolation_breaks(self):
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 0.05)
+        self.gui.dual_network = True
+        self.isolation_results = [("pass", "ok"), ("fail", "forwarding is enabled on Ethernet (IPv4)")]
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING")
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertIn("Stopping the server", self.gui.log_view.get("1.0", "end"))
+
+    def test_dual_network_mode_ties_firewall_rules_to_the_offline_adapter(self):
+        from switch2_preflight import LanIPv4Status
+
+        self.gui.dual_network = True
+        self.gui.firewall("add")
+        self.wait_until_idle()
+        self.assertEqual(self.firewall_calls, [])
+        self.wait_until(lambda: "apply the CIVSWITCH LAN profile" in self.gui.log_view.get("1.0", "end"))
+        self.gui.lan_ipv4 = LanIPv4Status(ADAPTER_ID.lower(), "USB Ethernet", self.gui.host, None, False)
+        self.gui.firewall("add")
+        self.wait_until_idle()
+        self.assertEqual(self.firewall_calls, [("add", "USB Ethernet")])
+
+    def test_lan_dialog_refuses_apply_on_the_internet_adapter(self):
+        from switch2_lan import LanAdapter
+
+        self.gui.open_lan_settings()
+        dialog = self.gui.lan_dialog
+        self.wait_until(lambda: "lan_adapters" not in self.gui.pending)
+        dialog.show_adapters((
+            LanAdapter(ADAPTER_ID.lower(), "Ethernet", "Up", False, carries_internet=True),
+            LanAdapter("75d0d78a-28cd-43a3-82dc-5e8218a02315", "USB Ethernet", "Up", False, carries_internet=False),
+        ))
+        dialog.choice.current(0)
+        dialog.update_controls()
+        self.assertEqual(str(dialog.apply["state"]), "disabled")
+        self.assertIn("carries your internet connection", dialog.adapter_status["text"])
+        dialog.choice.current(1)
+        dialog.update_controls()
+        self.assertEqual(str(dialog.apply["state"]), "normal")
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
 
     def test_second_disable_click_is_ignored_while_the_first_is_running(self):
         self.gui.open_other_adapters()

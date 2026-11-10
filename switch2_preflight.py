@@ -60,6 +60,7 @@ $rules = foreach ($rule in Get-NetFirewallRule -PolicyStore PersistentStore -Nam
     if ($rule.Name -notin $names) { continue }
     $address = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule
     $port = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule
+    $interface = Get-NetFirewallInterfaceFilter -AssociatedNetFirewallRule $rule
     [pscustomobject]@{
         name = $rule.Name
         group = $rule.Group
@@ -70,9 +71,41 @@ $rules = foreach ($rule in Get-NetFirewallRule -PolicyStore PersistentStore -Nam
         port = [string]$port.LocalPort
         local = @($address.LocalAddress)
         remote = @($address.RemoteAddress)
+        interface = @($interface.InterfaceAlias)
     }
 }
 ConvertTo-Json -InputObject @($rules | Where-Object { $null -ne $_ }) -Depth 4 -Compress
+"""
+
+
+# Everything that could carry traffic between the offline network and the internet:
+# the global router flag, per-interface forwarding, and Internet Connection Sharing.
+ISOLATION_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$router = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name IPEnableRouter -ErrorAction SilentlyContinue
+$forwarding = foreach ($interface in Get-NetIPInterface | Where-Object { $_.ConnectionState -eq 'Connected' }) {
+    [pscustomobject]@{
+        name = $interface.InterfaceAlias
+        family = [string]$interface.AddressFamily
+        forwarding = ([string]$interface.Forwarding -eq 'Enabled')
+    }
+}
+$shared = @()
+$sharingReadable = $true
+try {
+    $manager = New-Object -ComObject HNetCfg.HNetShare
+    foreach ($connection in $manager.EnumEveryConnection) {
+        $config = $manager.INetSharingConfigurationForINetConnection($connection)
+        if ($config.SharingEnabled) { $shared += $manager.NetConnectionProps($connection).Name }
+    }
+}
+catch { $sharingReadable = $false }
+ConvertTo-Json -InputObject @([pscustomobject]@{
+    ip_enable_router = [int]($null -ne $router -and $router.IPEnableRouter -eq 1)
+    forwarding = @($forwarding | Where-Object { $null -ne $_ })
+    shared = @($shared)
+    sharing_readable = $sharingReadable
+}) -Depth 4 -Compress
 """
 
 
@@ -205,7 +238,7 @@ def list_other_adapters_with_default_route(host):
     return _match_other_adapters_with_default_route(adapters, route_interfaces_by_family, host)
 
 
-def _routes(system32, adapters):
+def _routes(system32, adapters, host=None, dual_network=False):
     ipv4_names = {
         address["ip"]: adapter["name"]
         for adapter in adapters
@@ -221,6 +254,8 @@ def _routes(system32, adapters):
             unreadable.append(f"IPv{family}")
             continue
         found.update(f"IPv{family} on {names.get(interface, interface)}" for interface in interfaces)
+    if dual_network:
+        return _dual_network_routes(found, _adapter_name_for(adapters, host), unreadable)
     if found:
         detail = ", ".join(sorted(found)[:3])
         if len(found) > 3:
@@ -232,7 +267,75 @@ def _routes(system32, adapters):
     return "pass", "No active IPv4 or IPv6 default routes found."
 
 
-def _firewall(rules, host, switch_ip):
+def _adapter_name_for(adapters, host):
+    return next((adapter["name"] for adapter in adapters
+                 for address in adapter["addresses"] if address["ip"] == host), None)
+
+
+def _dual_network_routes(found, offline_name, unreadable):
+    """Dual-network mode: the internet route belongs on another adapter, never on the offline one."""
+    suffix = f" Unable to read {' and '.join(unreadable)}." if unreadable else ""
+    on_offline = sorted(entry for entry in found if offline_name and entry.endswith(f" on {offline_name}"))
+    if on_offline:
+        return "fail", (f"The offline adapter {offline_name} has a default route ({', '.join(on_offline)}). "
+                        f"Remove its gateway so the Switch 2 cannot reach the internet.{suffix}")
+    if found:
+        carriers = sorted({entry.partition(" on ")[2] for entry in found})
+        return "pass", f"Internet stays on {', '.join(carriers[:3])}; the offline adapter has no default route.{suffix}"
+    if unreadable:
+        return "unknown", f"Unable to read {' and '.join(unreadable)} default routes."
+    return "pass", "No default routes found; the offline adapter cannot reach the internet."
+
+
+def _isolation(data, offline_name=None):
+    """Pure check of the isolation read: forwarding, the router flag and connection sharing."""
+    problems = []
+    if data.get("ip_enable_router"):
+        problems.append("IP routing is enabled on this PC (IPEnableRouter)")
+    forwarding = sorted({f"{row['name']} ({row['family']})" for row in data.get("forwarding", ())
+                         if row.get("forwarding")})
+    if forwarding:
+        problems.append(f"forwarding is enabled on {', '.join(forwarding[:3])}")
+    shared = sorted(set(data.get("shared", ())))
+    if shared:
+        problems.append(f"Internet Connection Sharing is on for {', '.join(shared[:3])}")
+    if problems:
+        text = "; ".join(problems)
+        return "fail", f"{text[0].upper()}{text[1:]}. Turn it off before using the Switch 2 offline."
+    if not data.get("sharing_readable", True):
+        return "warn", "Forwarding is off, but Windows did not report whether Internet Connection Sharing is on."
+    return "pass", "Forwarding and Internet Connection Sharing are off; nothing links the two networks."
+
+
+def check_isolation(host=None):
+    """Read-only isolation check for the running-server watchdog; (state, detail) like a setup row."""
+    if os.name != "nt":
+        return "unknown", "Available on Windows."
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    try:
+        data = _read_json_object(system32, ISOLATION_SCRIPT)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return "unknown", "Unable to read the forwarding and sharing settings."
+    return _isolation(data, host)
+
+
+def _read_json_object(system32, script):
+    powershell = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    output = _windows_command(
+        [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " + script],
+        timeout=8,
+    )
+    result = json.loads(output)
+    if isinstance(result, list) and len(result) == 1:
+        result = result[0]
+    if not isinstance(result, dict):
+        raise ValueError("Unexpected PowerShell output")
+    return result
+
+
+def _firewall(rules, host, switch_ip, interface_alias=None):
+    """interface_alias (dual-network mode) requires each rule to be tied to that adapter."""
     by_name = {rule["name"]: rule for rule in rules}
     expected = (
         ("Switch2OfflineDnsGui-53Udp", "53", ("UDP", "17")),
@@ -256,6 +359,7 @@ def _firewall(rules, host, switch_ip):
             or rule["port"] != port
             or not _single_host(rule["local"], host)
             or not _single_host(rule["remote"], switch_ip)
+            or (interface_alias is not None and list(rule.get("interface", ())) != [interface_alias])
         ):
             changed.append(f"{protocols[0]} {port}")
     details = []
@@ -268,7 +372,9 @@ def _firewall(rules, host, switch_ip):
     # such as the cleanup-confirmation banner - no string parsing required.
     if details:
         return "warn", " ".join(details), frozenset(present_names)
-    return "pass", f"Both GUI rules are installed and scoped to {switch_ip} → {host}.", frozenset(present_names)
+    where = f" on {interface_alias} only" if interface_alias else ""
+    return ("pass", f"Both GUI rules are installed and scoped to {switch_ip} → {host}{where}.",
+            frozenset(present_names))
 
 
 def _single_host(addresses, host):
@@ -368,6 +474,8 @@ def run_preflight(
     host: str, switch_ip: str, *, adapter_id: str | None = None,
     on_ipv4: Callable[[LanIPv4Status | None], None] | None = None,
     on_firewall: Callable[[frozenset], None] | None = None,
+    dual_network: bool = False,
+    firewall_interface: str | None = None,
 ) -> tuple[tuple[str, str, str], ...]:
     """Return (name, status, detail) rows without elevating or changing settings.
 
@@ -376,7 +484,7 @@ def run_preflight(
     for callers that just want to know whether any GUI rule is still installed,
     mirroring on_ipv4's existing role for the LAN profile.
     """
-    names = ("Ethernet", "Default routes", "Firewall")
+    names = ("Ethernet", "Default routes", "Isolation", "Firewall")
     if os.name != "nt":
         if on_ipv4 is not None:
             on_ipv4(None)
@@ -391,13 +499,24 @@ def run_preflight(
     def read_firewall():
         nonlocal firewall
         try:
-            firewall = _firewall(_read_json(system32, FIREWALL_SCRIPT), host, switch_ip)
+            firewall = _firewall(_read_json(system32, FIREWALL_SCRIPT), host, switch_ip, firewall_interface)
         except read_errors:
             pass
 
-    # This read is independent of the adapter and route checks.
+    isolation = "unknown", "Windows did not report the forwarding and sharing settings."
+
+    def read_isolation():
+        nonlocal isolation
+        try:
+            isolation = _isolation(_read_json_object(system32, ISOLATION_SCRIPT), host)
+        except read_errors:
+            pass
+
+    # These reads are independent of the adapter and route checks.
     firewall_worker = Thread(target=read_firewall, daemon=True)
     firewall_worker.start()
+    isolation_worker = Thread(target=read_isolation, daemon=True)
+    isolation_worker.start()
     try:
         adapters = _read_json(system32, ADAPTERS_SCRIPT)
         ethernet = _ethernet(adapters, host)
@@ -415,11 +534,12 @@ def run_preflight(
             status = None
         on_ipv4(status)
 
-    routes = _routes(system32, adapters)
+    routes = _routes(system32, adapters, host, dual_network)
     firewall_worker.join()
+    isolation_worker.join()
     if on_firewall is not None:
         # None (the read failed or never ran) is reported as "unknown": not present
         # but not confirmed absent either, so callers shouldn't treat it as clear.
         on_firewall(firewall[2] if len(firewall) > 2 and firewall[2] is not None else None)
 
-    return tuple((name, *check[:2]) for name, check in zip(names, (ethernet, routes, firewall)))
+    return tuple((name, *check[:2]) for name, check in zip(names, (ethernet, routes, isolation, firewall)))

@@ -5,6 +5,9 @@ param(
     [Parameter(Mandatory)]
     [ValidateSet('add', 'remove')]
     [string]$Action,
+    # Dual-network mode: tie the rules to the offline adapter so nothing listens on the internet side.
+    [ValidatePattern('^[^\x00-\x1f\x7f]{0,255}$')]
+    [string]$InterfaceAlias,
     [switch]$Elevated
 )
 
@@ -16,7 +19,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 12
 }
 
-function Update-Switch2Firewall([string]$Action) {
+function Update-Switch2Firewall([string]$Action, [string]$InterfaceAlias) {
     $localAddress = '192.168.77.1'
     $remoteAddress = '192.168.77.2'
     $group = 'Switch2 Offline DNS GUI'
@@ -55,6 +58,9 @@ function Update-Switch2Firewall([string]$Action) {
             $rule = $existing[$spec.Name]
             $address = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule
             $port = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule
+            $interface = @((Get-NetFirewallInterfaceFilter -AssociatedNetFirewallRule $rule).InterfaceAlias)
+            $expectedInterface = if ($InterfaceAlias) { $InterfaceAlias } else { 'Any' }
+            if (($interface -join ',') -ne $expectedInterface) { return 23 }
             if ($rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or
                 ($address.LocalAddress -join ',') -notin @($localAddress, "$localAddress/32", "$localAddress/255.255.255.255") -or
                 ($address.RemoteAddress -join ',') -notin @($remoteAddress, "$remoteAddress/32", "$remoteAddress/255.255.255.255") -or
@@ -70,10 +76,14 @@ function Update-Switch2Firewall([string]$Action) {
     try {
         foreach ($spec in $rules) {
             if ($existing.ContainsKey($spec.Name)) { continue }
-            $created += New-NetFirewallRule -PolicyStore $store -Group $group `
-                -Name $spec.Name -DisplayName $spec.DisplayName -Direction Inbound `
-                -Action Allow -Enabled True -Profile Any -Protocol $spec.Protocol `
-                -LocalAddress $localAddress -RemoteAddress $remoteAddress -LocalPort $spec.Port
+            $arguments = @{
+                PolicyStore = $store; Group = $group; Name = $spec.Name; DisplayName = $spec.DisplayName
+                Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Profile = 'Any'
+                Protocol = $spec.Protocol; LocalAddress = $localAddress; RemoteAddress = $remoteAddress
+                LocalPort = $spec.Port
+            }
+            if ($InterfaceAlias) { $arguments.InterfaceAlias = $InterfaceAlias }
+            $created += New-NetFirewallRule @arguments
         }
     }
     catch {
@@ -97,7 +107,7 @@ try {
     try { $ownsMutex = $mutex.WaitOne([TimeSpan]::FromSeconds(15)) }
     catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { exit 26 }
-    exit (Update-Switch2Firewall -Action $Action)
+    exit (Update-Switch2Firewall -Action $Action -InterfaceAlias $InterfaceAlias)
 }
 catch { exit 26 }
 finally {

@@ -141,11 +141,47 @@ class LanTests(unittest.TestCase):
         self.assertEqual(adapters[0].id, ADAPTER_ID.lower())
         self.assertFalse(adapters[0].has_backup)
 
+    @unittest.skipUnless(WINDOWS, "adapter listing reads Windows adapters")
+    def test_adapter_list_marks_the_adapter_with_a_default_route(self):
+        rows = [
+            {"id": ADAPTER_ID, "name": "Ethernet", "status": "Up", "has_default_route": True},
+            {"id": OTHER_ID, "name": "USB Ethernet", "status": "Up", "has_default_route": False},
+        ]
+        completed = SimpleNamespace(stdout=json.dumps(rows))
+        with mock.patch("switch2_lan.subprocess.run", return_value=completed),                 mock.patch("switch2_lan._has_backup", return_value=False):
+            adapters = list_lan_adapters()
+
+        self.assertEqual([(a.name, a.carries_internet) for a in adapters],
+                         [("Ethernet", True), ("USB Ethernet", False)])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_apply_to_the_internet_adapter_is_refused(self):
+        messages = []
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(42)):
+            self.assertEqual(run_lan("apply", ADAPTER_ID, messages.append), "failed")
+        self.assertIn("carries your internet connection", messages[-1])
+
 
 class FirewallTests(unittest.TestCase):
     def test_unknown_firewall_action_is_rejected(self):
         with self.assertRaises(ValueError):
             run_firewall("open", lambda line: None)
+
+    @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
+    def test_add_can_tie_the_rules_to_one_adapter(self):
+        calls = []
+
+        def fake_helper(script, *args, **kwargs):
+            calls.append(args)
+            return helper_result(0)
+
+        messages = []
+        with mock.patch("switch2_firewall.run_helper", side_effect=fake_helper):
+            self.assertTrue(run_firewall("add", messages.append, interface_alias="USB Ethernet"))
+            self.assertTrue(run_firewall("remove", messages.append, interface_alias="USB Ethernet"))
+        self.assertEqual(calls[0], ("-Action", "add", "-InterfaceAlias", "USB Ethernet"))
+        self.assertEqual(calls[1], ("-Action", "remove"))
+        self.assertIn("on USB Ethernet only", messages[1])
 
     @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
     def test_add_reports_success(self):

@@ -1,0 +1,84 @@
+"""Offline tests for the pure parts of the setup check. Nothing is read from Windows.
+
+Run from the app folder:  python -m unittest discover -s tests
+"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from switch2_preflight import _dual_network_routes, _firewall, _isolation  # noqa: E402
+
+HOST, SWITCH = "192.168.77.1", "192.168.77.2"
+
+
+def rule(name, port, protocol, interface=("Any",)):
+    return {"name": name, "group": "Switch2 Offline DNS GUI", "enabled": "True", "direction": "Inbound",
+            "action": "Allow", "protocol": protocol, "port": port, "local": [HOST], "remote": [SWITCH],
+            "interface": list(interface)}
+
+
+RULES = [rule("Switch2OfflineDnsGui-53Udp", "53", "UDP"), rule("Switch2OfflineDnsGui-80Tcp", "80", "TCP")]
+SCOPED = [rule("Switch2OfflineDnsGui-53Udp", "53", "UDP", ("USB Ethernet",)),
+          rule("Switch2OfflineDnsGui-80Tcp", "80", "TCP", ("USB Ethernet",))]
+
+
+class DualNetworkRouteTests(unittest.TestCase):
+    def test_internet_on_another_adapter_passes(self):
+        state, detail = _dual_network_routes({"IPv4 on Ethernet", "IPv6 on Ethernet"}, "USB Ethernet", [])
+        self.assertEqual(state, "pass")
+        self.assertIn("Internet stays on Ethernet", detail)
+
+    def test_route_on_the_offline_adapter_fails(self):
+        state, detail = _dual_network_routes({"IPv4 on USB Ethernet", "IPv6 on Ethernet"}, "USB Ethernet", [])
+        self.assertEqual(state, "fail")
+        self.assertIn("offline adapter USB Ethernet has a default route", detail)
+
+    def test_no_routes_passes(self):
+        self.assertEqual(_dual_network_routes(set(), "USB Ethernet", [])[0], "pass")
+
+    def test_unreadable_family_without_routes_is_unknown(self):
+        self.assertEqual(_dual_network_routes(set(), "USB Ethernet", ["IPv6"])[0], "unknown")
+
+
+class FirewallScopeTests(unittest.TestCase):
+    def test_unscoped_rules_pass_in_direct_cable_mode(self):
+        self.assertEqual(_firewall(RULES, HOST, SWITCH)[0], "pass")
+
+    def test_dual_network_mode_requires_rules_tied_to_the_offline_adapter(self):
+        state, detail, present = _firewall(RULES, HOST, SWITCH, "USB Ethernet")
+        self.assertEqual(state, "warn")
+        self.assertIn("scope changed", detail)
+        self.assertEqual(len(present), 2)
+        state, detail, _ = _firewall(SCOPED, HOST, SWITCH, "USB Ethernet")
+        self.assertEqual(state, "pass")
+        self.assertIn("on USB Ethernet only", detail)
+
+
+class IsolationTests(unittest.TestCase):
+    def test_clean_pc_passes(self):
+        data = {"ip_enable_router": 0, "forwarding": [{"name": "Ethernet", "family": "IPv4", "forwarding": False}],
+                "shared": [], "sharing_readable": True}
+        self.assertEqual(_isolation(data)[0], "pass")
+
+    def test_each_leak_path_fails(self):
+        for data, phrase in (
+            ({"ip_enable_router": 1, "forwarding": [], "shared": [], "sharing_readable": True}, "IP routing"),
+            ({"ip_enable_router": 0, "forwarding": [{"name": "WiFi", "family": "IPv6", "forwarding": True}],
+              "shared": [], "sharing_readable": True}, "orwarding is enabled on WiFi (IPv6)"),
+            ({"ip_enable_router": 0, "forwarding": [], "shared": ["Ethernet"], "sharing_readable": True},
+             "Internet Connection Sharing is on for Ethernet"),
+        ):
+            with self.subTest(phrase=phrase):
+                state, detail = _isolation(data)
+                self.assertEqual(state, "fail")
+                self.assertIn(phrase, detail)
+
+    def test_unreadable_sharing_is_a_warning(self):
+        data = {"ip_enable_router": 0, "forwarding": [], "shared": [], "sharing_readable": False}
+        self.assertEqual(_isolation(data)[0], "warn")
+
+
+if __name__ == "__main__":
+    unittest.main()
