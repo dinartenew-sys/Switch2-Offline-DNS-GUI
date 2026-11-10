@@ -71,6 +71,15 @@ If Windows restricts a check, the app reports its status as Unknown.
 Use the direct cable and confirm sharing and bridging are off before
 starting.
 
+The app also watches the Ethernet cable. When it is plugged in or pulled
+out, the Activity log says so and the Setup check refreshes by itself a
+moment later, so Ethernet and Current IP stay current without clicking
+Refresh. Once the Ethernet check shows OK, the app pings the Switch 2
+address every few seconds and logs "Switch 2 reachable at 192.168.77.2."
+the first time the console answers, then "Switch 2 no longer answers at
+192.168.77.2." if it stops answering while the cable is still in. A
+console that does not reply to pings simply produces no line.
+
 Other network adapters
 -----------------------
 If Default routes shows a warning, click Manage next to that row. The

@@ -66,6 +66,7 @@ class MainWindowTests(unittest.TestCase):
         import tkinter as tk
 
         import switch2_dialogs
+        import switch2_link
 
         app = load_gui()
         self.setup_checks = 0
@@ -75,6 +76,13 @@ class MainWindowTests(unittest.TestCase):
         self.hold_firewall = threading.Event()
         self.hold_setup_check.set()
         self.hold_firewall.set()
+        self.link_states = {"Ethernet": True}
+        self.switch_answers = threading.Event()
+        self.probes = []
+
+        def fake_probe(address):
+            self.probes.append(address)
+            return self.switch_answers.is_set()
 
         def fake_setup_check(*args, **kwargs):
             self.setup_checks += 1
@@ -98,6 +106,12 @@ class MainWindowTests(unittest.TestCase):
         self.replace(switch2_dialogs, "list_other_adapters_with_default_route",
                      lambda host: ((ADAPTER_ID, "Wi-Fi", "Up"),))
         self.replace(switch2_dialogs, "run_adapter_action", fake_adapter_action)
+        # The link watcher thread polls fakes, quickly, instead of Windows and the cable.
+        self.replace(switch2_link, "read_wired_links", lambda: dict(self.link_states))
+        self.replace(switch2_link, "ping", fake_probe)
+        self.replace(switch2_link, "LINK_POLL_INTERVAL", 0.02)
+        self.replace(switch2_link, "PROBE_INTERVAL", 0.02)
+        self.replace(app, "LINK_SETTLE_MS", 200)
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -139,6 +153,16 @@ class MainWindowTests(unittest.TestCase):
 
     def wait_until_idle(self):
         self.wait_until(lambda: not self.gui.pending)
+
+    def wait_until_probed(self, count):
+        """Let the watcher send `count` more probes and the window show whatever they logged."""
+        probed = len(self.probes) + count
+        self.wait_until(lambda: len(self.probes) > probed and self.gui.events.empty())
+
+    def tagged_lines(self, tag):
+        view = self.gui.log_view
+        ranges = view.tag_ranges(tag)
+        return [view.get(start, end) for start, end in zip(ranges[::2], ranges[1::2])]
 
     def test_start_server_listens_and_confirms_the_wired_test(self):
         self.gui.start()
@@ -190,6 +214,48 @@ class MainWindowTests(unittest.TestCase):
         self.wait_until_idle()
         self.assertEqual(self.adapter_requests, ["disable"])
         self.assertEqual(self.gui.toggled_adapters, {ADAPTER_ID: "Wi-Fi"})
+
+    def test_link_down_runs_one_setup_check_at_once(self):
+        before = self.setup_checks
+        self.gui.events.put(("link", False))
+        self.wait_until(lambda: self.setup_checks == before + 1)
+        self.wait_until_idle()
+        self.assertEqual(self.setup_checks, before + 1)
+
+    def test_link_up_runs_one_setup_check_once_windows_has_settled(self):
+        before = self.setup_checks
+        self.gui.events.put(("link", True))
+        self.wait_until(lambda: self.gui.link_refresh_timer is not None)
+        self.assertEqual(self.setup_checks, before)
+        self.wait_until(lambda: self.setup_checks == before + 1)
+        self.wait_until_idle()
+        self.assertEqual(self.setup_checks, before + 1)
+
+    def test_link_change_during_a_lan_request_leaves_the_check_to_the_lan_dialog(self):
+        before = self.setup_checks
+        self.gui.pending.add("lan")
+        self.gui.events.put(("link", False))
+        self.wait_until(self.gui.events.empty)
+        self.root.update()
+        self.gui.pending.remove("lan")
+        self.assertEqual(self.setup_checks, before)
+
+    def test_switch_answering_and_going_quiet_are_each_logged_once(self):
+        reachable = "Switch 2 reachable at 127.0.0.1."
+        lost = "Switch 2 no longer answers at 127.0.0.1."
+        self.wait_until(self.gui.switch_probe_wanted.is_set)
+        self.switch_answers.set()
+        self.wait_until(lambda: reachable in self.gui.log_view.get("1.0", "end"))
+        self.wait_until_probed(6)
+        self.switch_answers.clear()
+        self.wait_until(lambda: lost in self.gui.log_view.get("1.0", "end"))
+        self.wait_until_probed(6)
+        log = self.gui.log_view.get("1.0", "end")
+        self.assertEqual(log.count(reachable), 1)
+        self.assertEqual(log.count(lost), 1)
+        self.assertEqual(self.tagged_lines("link_up"), [reachable + "\n"])
+        self.assertEqual(self.tagged_lines("link_down"), [lost + "\n"])
+        self.assertEqual(set(self.probes), {"127.0.0.1"})
 
 
 if __name__ == "__main__":
