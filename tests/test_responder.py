@@ -14,20 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from switch2_offline_dns_http import SWITCH1_HOST, SWITCH2_HOST, Responders, dns_reply, parse_question  # noqa: E402
 from switch2_self_test import run_checks  # noqa: E402
+from support import free_port, query  # noqa: E402
 
 HOSTS = frozenset({SWITCH2_HOST})
 TEST_IP_PACKED = ipaddress.IPv4Address('192.168.77.1').packed
-
-
-def query(name, qtype=1, txid=b'\x12\x34'):
-    question = b''.join(bytes([len(p)]) + p for p in name.encode('ascii').split(b'.'))
-    return txid + struct.pack('!HHHHH', 0x0100, 1, 0, 0, 0) + question + b'\x00' + struct.pack('!HH', qtype, 1)
-
-
-def free_port(kind):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
 
 
 class DnsReplyTests(unittest.TestCase):

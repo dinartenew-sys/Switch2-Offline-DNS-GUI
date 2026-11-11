@@ -10,6 +10,8 @@ from pathlib import Path
 from threading import Thread
 from uuid import UUID
 
+from switch2_helper import powershell_exe
+
 
 ADAPTERS_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -122,14 +124,20 @@ def _windows_command(arguments, *, timeout):
     return result.stdout
 
 
-def _read_json(system32, script):
-    powershell = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+def _read_json(script, *, single=False, timeout=6):
+    """Run a PowerShell snippet that prints JSON and return a list of objects, or one object."""
     output = _windows_command(
-        [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        [powershell_exe(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " + script],
-        timeout=6,
+        timeout=timeout,
     )
     result = json.loads(output)
+    if single:
+        if isinstance(result, list) and len(result) == 1:
+            result = result[0]
+        if not isinstance(result, dict):
+            raise ValueError("Unexpected PowerShell output")
+        return result
     if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
         raise ValueError("Unexpected PowerShell output")
     return result
@@ -226,7 +234,7 @@ def list_other_adapters_with_default_route(host):
         return ()
     system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     try:
-        adapters = _read_json(system32, ADAPTERS_SCRIPT)
+        adapters = _read_json(ADAPTERS_SCRIPT)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return ()
     route_interfaces_by_family = {}
@@ -311,27 +319,12 @@ def check_isolation(host=None):
     """Read-only isolation check for the running-server watchdog; (state, detail) like a setup row."""
     if os.name != "nt":
         return "unknown", "Available on Windows."
-    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     try:
-        data = _read_json_object(system32, ISOLATION_SCRIPT)
+        data = _read_json(ISOLATION_SCRIPT, single=True, timeout=8)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return "unknown", "Unable to read the forwarding and sharing settings."
     return _isolation(data, host)
 
-
-def _read_json_object(system32, script):
-    powershell = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    output = _windows_command(
-        [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " + script],
-        timeout=8,
-    )
-    result = json.loads(output)
-    if isinstance(result, list) and len(result) == 1:
-        result = result[0]
-    if not isinstance(result, dict):
-        raise ValueError("Unexpected PowerShell output")
-    return result
 
 
 def _firewall(rules, host, switch_ip, interface_alias=None):
@@ -452,9 +445,8 @@ def read_lan_ipv4(adapter_id: str | None = None, profile_ip: str = "192.168.77.1
     """Read current wired IPv4 status without changing the adapter or requesting elevation."""
     if os.name != "nt":
         return None
-    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     try:
-        return _select_lan_ipv4(_read_json(system32, ADAPTERS_SCRIPT), adapter_id, profile_ip)
+        return _select_lan_ipv4(_read_json(ADAPTERS_SCRIPT), adapter_id, profile_ip)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         raise RuntimeError("Windows could not read current wired IPv4 settings.") from error
 
@@ -463,9 +455,8 @@ def check_ethernet(host):
     """Read the Windows address state immediately before binding the server."""
     if os.name != "nt":
         return "unknown", "Ethernet status is available on Windows."
-    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     try:
-        return _ethernet(_read_json(system32, ADAPTERS_SCRIPT), host)
+        return _ethernet(_read_json(ADAPTERS_SCRIPT), host)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return "unknown", "Unable to read Windows adapter details."
 
@@ -499,7 +490,7 @@ def run_preflight(
     def read_firewall():
         nonlocal firewall
         try:
-            firewall = _firewall(_read_json(system32, FIREWALL_SCRIPT), host, switch_ip, firewall_interface)
+            firewall = _firewall(_read_json(FIREWALL_SCRIPT), host, switch_ip, firewall_interface)
         except read_errors:
             pass
 
@@ -508,7 +499,7 @@ def run_preflight(
     def read_isolation():
         nonlocal isolation
         try:
-            isolation = _isolation(_read_json_object(system32, ISOLATION_SCRIPT), host)
+            isolation = _isolation(_read_json(ISOLATION_SCRIPT, single=True, timeout=8), host)
         except read_errors:
             pass
 
@@ -518,7 +509,7 @@ def run_preflight(
     isolation_worker = Thread(target=read_isolation, daemon=True)
     isolation_worker.start()
     try:
-        adapters = _read_json(system32, ADAPTERS_SCRIPT)
+        adapters = _read_json(ADAPTERS_SCRIPT)
         ethernet = _ethernet(adapters, host)
         # Validate the two data fields used when looking up route interfaces.
         for adapter in adapters:
