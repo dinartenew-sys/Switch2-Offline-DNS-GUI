@@ -368,6 +368,25 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual((str(state["fg"]), str(state["bg"])), PILL["pass"])
         self.assertEqual(self.gui.setup_icons["Ethernet"]["text"], "✓")
 
+    def test_injector_refused_by_the_offline_check_says_nothing_was_sent(self):
+        app = load_gui()
+        rows = (("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6 on Ethernet."),
+                ("Isolation", "pass", ""), ("Firewall", "pass", ""))
+        self.replace(app, "run_preflight", lambda *args, **kwargs: rows)
+        self.replace(app.messagebox, "askyesno", lambda *args, **kwargs: True)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        payload = Path(folder.name, "test.js")
+        payload.write_text("log('hi')", encoding="utf-8")
+        self.gui.inject_payload_path.set(str(payload))
+        self.gui.send_payload()
+        self.wait_until_idle()
+        self.wait_until(lambda: "Nothing was sent." in self.gui.log_view.get("1.0", "end"))
+        log = self.gui.log_view.get("1.0", "end")
+        self.assertIn("Offline check failed (Default routes: warn)", log)
+        self.assertNotIn("may still have run", log)
+        self.assertEqual(self.gui.inject_status["text"], "SEND FAILED")
+
     def open_advanced(self):
         self.gui.open_advanced_settings()
         return self.gui.advanced_dialog
