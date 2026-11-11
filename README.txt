@@ -16,7 +16,7 @@ HOW TO USE THE NEW PAYLOAD INJECTOR
    Switch-facing adapter. The switch-facing adapter must have no gateway.
 3. Start the DNS/HTTP server if needed for your CivSwitch workflow. Launch
    CivSwitch on the console until it says it is awaiting a payload.
-4. In the new CIVSWITCH PAYLOAD INJECTOR panel, choose Switch IP and port
+4. In the CivSwitch injector row, choose Switch IP and port
    (defaults 192.168.77.2:9026), then Browse JS and select a trusted .js file.
 5. Optional: Check loader. This only checks that the TCP port accepts a
    connection: it DOES NOT authenticate the program on the other end. The
@@ -119,7 +119,7 @@ What's new in v3.8
 - A session log file, a Copy log button, and a clear "All clear" message
   once the server is stopped, the firewall rules are removed, and the
   Ethernet profile is restored. See "Activity log and session file".
-- Copy diagnostics: one button next to Setup check's Refresh that copies
+- Copy diagnostics: one button in the Activity log's header that copies
   the current IP and gateway, the firewall and Setup check status, the
   last Apply/Restore result, and recent activity in one report - useful
   when a Restore is stuck or the router gateway never shows up. See
@@ -368,7 +368,7 @@ confirm nothing is left running before you reconnect your usual network.
 
 Copy diagnostics
 ----------------
-Click Copy diagnostics, next to Refresh above the Setup check list, to
+Click Copy diagnostics, next to Export in the Activity log's header, to
 copy a single troubleshooting report to the clipboard: the current IP
 and gateway, the adapter's name and link state, the Firewall check and
 Setup check results, the result of the last Apply or Restore (including

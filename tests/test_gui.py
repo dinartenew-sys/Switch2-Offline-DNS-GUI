@@ -348,6 +348,26 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.tagged_lines("link_down"), [lost + "\n"])
         self.assertEqual(set(self.probes), {"127.0.0.1"})
 
+    def test_disabled_buttons_look_disabled_and_repaint_when_enabled(self):
+        import switch2_dialogs
+
+        button = self.gui.stop_button
+        self.assertEqual(str(button["state"]), "disabled")
+        self.assertEqual(str(button["bg"]), switch2_dialogs.BUTTON_DISABLED)
+        button.configure(state="normal")
+        self.assertEqual(str(button["bg"]), switch2_dialogs.BUTTON)
+        self.assertEqual(str(self.gui.start_button["bg"]), switch2_dialogs.ACCENT)
+
+    def test_setup_rows_show_a_symbol_and_a_coloured_pill(self):
+        from switch2_theme_enhanced import PILL
+
+        self.gui.refresh_setup()
+        self.wait_until_idle()
+        state, _detail = self.gui.setup_rows["Ethernet"]
+        self.assertEqual(state["text"], "OK")
+        self.assertEqual((str(state["fg"]), str(state["bg"])), PILL["pass"])
+        self.assertEqual(self.gui.setup_icons["Ethernet"]["text"], "✓")
+
     def open_advanced(self):
         self.gui.open_advanced_settings()
         return self.gui.advanced_dialog

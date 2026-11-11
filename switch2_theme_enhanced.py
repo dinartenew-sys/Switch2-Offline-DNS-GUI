@@ -16,8 +16,22 @@ COLORS_DARK = {
     "error": "#FFABAB",
     "info": "#60A5FA",
     "accent": "#66E0CA",
+    "accent_hover": "#8FEBDA",
+    "accent_text": "#0D1520",
     "button": "#26364A",
+    "button_hover": "#33485F",
     "button_active": "#3A5068",
+    "button_disabled": "#1A2533",
+    "text_disabled": "#5E6E80",
+    "entry_disabled": "#141D29",
+    "notice_bg": "#30291F",
+    "selection": "#36546E",
+    "timestamp": "#8296AB",
+    "chip_bg": "#1E2B3A",
+    "pass_bg": "#163A36",
+    "warn_bg": "#3A3122",
+    "fail_bg": "#40252A",
+    "unknown_bg": "#243243",
 }
 
 COLORS_LIGHT = {
@@ -28,12 +42,26 @@ COLORS_LIGHT = {
     "text_secondary": "#64748B",
     "border": "#E2E8F0",
     "success": "#22C55E",
-    "warning": "#EAB308",
+    "warning": "#B45309",
     "error": "#EF4444",
     "info": "#3B82F6",
     "accent": "#14B8A6",
+    "accent_hover": "#0D9488",
+    "accent_text": "#FFFFFF",
     "button": "#E2E8F0",
-    "button_active": "#CBD5E1",
+    "button_hover": "#CBD5E1",
+    "button_active": "#B6C2D2",
+    "button_disabled": "#EEF2F6",
+    "text_disabled": "#94A3B8",
+    "entry_disabled": "#F1F5F9",
+    "notice_bg": "#FEF3C7",
+    "selection": "#BFDBFE",
+    "timestamp": "#64748B",
+    "chip_bg": "#EEF2F6",
+    "pass_bg": "#CCFBF1",
+    "warn_bg": "#FEF3C7",
+    "fail_bg": "#FEE2E2",
+    "unknown_bg": "#E2E8F0",
 }
 
 class Theme:
@@ -95,3 +123,22 @@ ACCENT = get_color("accent")
 BORDER = get_color("border")
 AMBER = get_color("warning")
 RED = get_color("error")
+ACCENT_HOVER = get_color("accent_hover")
+ACCENT_TEXT = get_color("accent_text")
+BUTTON = get_color("button")
+BUTTON_HOVER = get_color("button_hover")
+BUTTON_ACTIVE = get_color("button_active")
+BUTTON_DISABLED = get_color("button_disabled")
+TEXT_DISABLED = get_color("text_disabled")
+ENTRY_DISABLED = get_color("entry_disabled")
+NOTICE_BG = get_color("notice_bg")
+SELECTION = get_color("selection")
+TIMESTAMP = get_color("timestamp")
+CHIP_BG = get_color("chip_bg")
+# Status pills: (text colour, background) per setup state.
+PILL = {
+    "pass": (ACCENT, get_color("pass_bg")),
+    "warn": (AMBER, get_color("warn_bg")),
+    "fail": (RED, get_color("fail_bg")),
+    "unknown": (MUTED, get_color("unknown_bg")),
+}
