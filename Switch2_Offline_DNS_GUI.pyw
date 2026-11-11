@@ -1159,6 +1159,10 @@ class SwitchGui:
             self.isolation_timer = None
 
     def stop(self):
+        # One worker owns shutdown: a watchdog stop arriving while a manual stop is
+        # still running (or after the server is gone) has nothing left to do.
+        if self.responders is None or "stop" in self.pending:
+            return
         self.show_status("STOPPING SERVER", AMBER)
         self.cancel_isolation_check()
         self.log_blocked_dns_summary()
@@ -1207,7 +1211,7 @@ class SwitchGui:
             action, self.log, interface_alias=interface_alias, local_ip=self.host, remote_ip=self.switch_ip))
 
     def finish(self, operation, result):
-        self.pending.remove(operation)
+        self.pending.discard(operation)
         if operation == "start":
             self.responders = result or None
             if result and self.dual_network:

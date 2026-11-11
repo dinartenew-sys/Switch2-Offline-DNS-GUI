@@ -270,6 +270,61 @@ class MainWindowTests(unittest.TestCase):
                 self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
                 self.assertIn("Stopping the server", self.gui.log_view.get("1.0", "end"))
 
+    def test_watchdog_failure_during_a_manual_stop_starts_no_second_stop(self):
+        # Finding 5: a second stop worker used to raise KeyError and halt event processing.
+        stops = []
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        real_close = self.gui.responders.close
+        release = threading.Event()
+
+        def slow_close():
+            stops.append(1)
+            release.wait(10)
+            real_close()
+
+        self.gui.responders.close = slow_close
+        self.gui.stop()
+        self.gui.events.put(("finished", ("isolation", ("fail", "forwarding is enabled"))))
+        self.gui.pending.add("isolation")
+        self.wait_until(lambda: "isolation" not in self.gui.pending)
+        release.set()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertEqual(stops, [1])
+        # The event loop is still alive: a later log line still reaches the window.
+        self.gui.log("still processing")
+        self.wait_until(lambda: "still processing" in self.gui.log_view.get("1.0", "end"))
+
+    def test_network_mode_cannot_change_while_the_server_runs(self):
+        # Finding 4: the running server keeps the checks of the mode it started in.
+        self.gui.firewall_rules_active = False
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        dialog = self.open_advanced()
+        dialog.dual_var.set(True)
+        dialog.apply()
+        self.assertFalse(self.gui.dual_network)
+        self.assertIn("Stop the server first", dialog.feedback["text"])
+        dialog.dismiss()
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def test_network_mode_change_waits_for_the_firewall_rules_to_be_removed(self):
+        for active, expected in ((True, "Remove the firewall rules first"), (None, "has not confirmed")):
+            with self.subTest(active=active):
+                self.gui.firewall_rules_active = active
+                dialog = self.open_advanced()
+                dialog.dual_var.set(True)
+                dialog.apply()
+                self.assertFalse(self.gui.dual_network)
+                self.assertIn(expected, dialog.feedback["text"])
+                dialog.dismiss()
+        self.gui.firewall_rules_active = False
+        dialog = self.open_advanced()
+        dialog.dual_var.set(True)
+        dialog.apply()
+        self.assertTrue(self.gui.dual_network)
+
     def test_dual_network_mode_ties_firewall_rules_to_the_offline_adapter(self):
         from switch2_preflight import LanIPv4Status
 

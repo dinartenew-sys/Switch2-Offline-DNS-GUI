@@ -348,11 +348,17 @@ class AdvancedSettingsDialog:
 
         section("Network mode")
         self.dual_var = tk.BooleanVar(value=gui.dual_network)
-        checkbox(panel, "Dual-network mode: the PC keeps its internet on another adapter while the "
-                        "Switch 2 joins an offline access point on the adapter you apply the profile to. "
-                        "The app never changes the internet adapter, and stops the server if forwarding "
-                        "or sharing ever links the two networks.",
-                 self.dual_var, wraplength=560).pack(anchor="w", fill="x")
+        dual_box = checkbox(panel, "Dual-network mode: the PC keeps its internet on another adapter while the "
+                                   "Switch 2 joins an offline access point on the adapter you apply the profile "
+                                   "to. The app never changes the internet adapter, and stops the server if "
+                                   "forwarding or sharing ever links the two networks.",
+                            self.dual_var, wraplength=560)
+        dual_box.pack(anchor="w", fill="x")
+        if not can_edit:
+            # The startup checks and the watchdog belong to the mode the server started in.
+            dual_box.configure(state="disabled")
+            label(panel, "Stop the server to change the network mode.", bg=BG, fg=MUTED, size=9).pack(
+                anchor="w", padx=(24, 0))
 
         # Custom LAN profile. The PC uses the first address; the Switch's is entered
         # on the console. Changes apply on restart, so editing them never rewrites
@@ -428,6 +434,22 @@ class AdvancedSettingsDialog:
                     "Restore previous settings), then change the LAN profile.")
         return None
 
+    def mode_change_blocker(self):
+        """Why the network mode cannot change yet, or None.
+
+        A running server keeps the checks of the mode it started in, and installed
+        firewall rules keep the scope of the old mode, so both must be cleared first.
+        """
+        if self.gui.responders is not None or self.gui.pending & {"start", "stop"}:
+            return "Stop the server first, then change the network mode."
+        if self.gui.firewall_rules_active is True:
+            return ("Remove the firewall rules first, then change the network mode and add them "
+                    "again, so their scope matches the new mode.")
+        if self.gui.firewall_rules_active is None:
+            return ("Windows has not confirmed whether the firewall rules are installed. Click Refresh "
+                    "in the Pre-flight check, then try again.")
+        return None
+
     def apply(self):
         # Every check runs before anything changes, so a refused Apply changes nothing.
         try:
@@ -436,6 +458,12 @@ class AdvancedSettingsDialog:
         except ValueError as exc:
             self.feedback.configure(text=str(exc))
             return
+        mode_changed = self.dual_var.get() != self.gui.dual_network
+        if mode_changed:
+            blocker = self.mode_change_blocker()
+            if blocker:
+                self.feedback.configure(text=blocker)
+                return
         ports = None
         if self.gui.responders is None:
             try:
@@ -481,7 +509,7 @@ class AdvancedSettingsDialog:
             self.gui.refresh_port_labels()
         self.gui.recognize_switch1 = self.switch1_var.get()
         self.gui.diagnostic_enabled = self.diagnostics_var.get()
-        if self.dual_var.get() != self.gui.dual_network:
+        if mode_changed:
             self.gui.dual_network = self.dual_var.get()
             self.gui.log("Dual-network mode " + ("on." if self.gui.dual_network else "off."))
             self.gui.refresh_setup()
