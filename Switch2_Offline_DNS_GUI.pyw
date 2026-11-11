@@ -52,7 +52,7 @@ from switch2_servers import describe
 from switch2_link import start_link_watch
 from switch2_log_utils import SessionLog, bounded_lines, redact
 from switch2_injector import (
-    OUTCOMES, InjectionCancelled, TransferInterrupted, check_loader, load_js, send_js, validate_target,
+    OUTCOMES, InjectionCancelled, TransferInterrupted, check_loader, read_js, send_js, validate_target,
 )
 from switch2_history import Attempt, append_record
 from switch2_payloads import find as find_payload, identify, load_library
@@ -138,6 +138,50 @@ DNS_QTYPE_NAMES = {
 }
 
 
+class ActivityTally:
+    """The console's DNS and HTTP activity in one server session, counted on the
+    responder threads.
+
+    A burst of requests becomes one queued GUI event rather than one per request:
+    the first record after take() queues ("activity", tally) and later records only
+    add to the counts, so every request is still counted and nothing is dropped.
+    """
+
+    def __init__(self, session, events):
+        self.session = session
+        self._events = events
+        self._lock = threading.Lock()
+        self._first_seen = {}
+        self._blocked = {}
+        self._queued = False
+
+    def _record(self, change):
+        with self._lock:
+            change()
+            notify = not self._queued
+            self._queued = True
+        if notify:
+            self._events.put(("activity", self))
+
+    def console(self, protocol, stamp):
+        self._record(lambda: self._first_seen.setdefault(protocol, stamp))
+
+    def blocked(self, hostname, qtype, outcome, stamp):
+        def change():
+            entry = self._blocked.setdefault((hostname, qtype), {"count": 0})
+            entry["count"] += 1
+            entry["last_seen"] = stamp
+            entry["outcome"] = outcome
+        self._record(change)
+
+    def take(self):
+        """Everything recorded since the last take: (first time per protocol, blocked counts)."""
+        with self._lock:
+            first_seen, blocked = self._first_seen, self._blocked
+            self._first_seen, self._blocked, self._queued = {}, {}, False
+        return first_seen, blocked
+
+
 class SwitchGui:
     def __init__(self, root, host=DEFAULT_PC_IP, dns_port=DNS_PORT, http_port=HTTP_PORT,
                  switch_ip=DEFAULT_SWITCH_IP, prefix=DEFAULT_PREFIX, demo=False, loader_port=None):
@@ -150,6 +194,11 @@ class SwitchGui:
         self.dns_port = dns_port
         self.http_port = http_port
         self.events = queue.Queue()
+        # Log lines from any thread wait here and one queued "lines" event carries them
+        # all, so a burst of responder lines cannot hold status events back.
+        self.pending_lines = []
+        self.pending_lines_lock = threading.Lock()
+        self.activity_tally = None
         # Separate, explicit CivSwitch JS sender. Never auto-send on connect.
         self.inject_target_ip = tk.StringVar(value=self.switch_ip)
         self.inject_target_port = tk.StringVar(value=str(loader_port or 9026))
@@ -569,8 +618,8 @@ class SwitchGui:
             self.log("Injector: select a .js payload first.")
             return
         try:
-            payload = load_js(path)
-            identity = identify(path, payload)
+            raw, payload = read_js(path)
+            identity = identify(path, payload, raw=raw)
         except (OSError, ValueError) as exc:
             self.inject_status.configure(text="INVALID JS FILE", fg=RED)
             self.log(f"Injector: {exc}")
@@ -950,7 +999,12 @@ class SwitchGui:
             )
 
     def log(self, line):
-        self.events.put(("log", (datetime.now().strftime("%H:%M:%S"), line)))
+        entry = (datetime.now().strftime("%H:%M:%S"), line)
+        with self.pending_lines_lock:
+            self.pending_lines.append(entry)
+            first = len(self.pending_lines) == 1
+        if first:
+            self.events.put(("lines", None))
 
     def show_status(self, text, color):
         """The server status chip: its text and its dot share the state's colour."""
@@ -964,12 +1018,14 @@ class SwitchGui:
                 kind, value = self.events.get_nowait()
             except queue.Empty:
                 break
-            if kind == "log":
+            if kind == "lines":
+                with self.pending_lines_lock:
+                    lines.extend(self.pending_lines)
+                    self.pending_lines = []
+            elif kind == "log":
                 lines.append(value)
-            elif kind == "console":
-                self.show_console_activity(*value)
-            elif kind == "blocked":
-                self.show_blocked_dns(*value)
+            elif kind == "activity":
+                self.merge_activity(value)
             elif kind == "ipv4":
                 self.show_lan_ipv4(*value)
             elif kind == "firewall_state":
@@ -1001,22 +1057,26 @@ class SwitchGui:
     def write_log(self, lines):
         view = self.log_view
         at_end = view.yview()[1] >= 0.999
+        # The panel only ever shows the newest MAX_VIEW_LINES, so a larger batch skips
+        # its older lines here instead of inserting and deleting them; the file gets all.
+        hidden = max(0, len(lines) - MAX_VIEW_LINES)
         view.configure(state="normal")
-        for stamp, line in lines:
+        for stamp, line in lines[hidden:]:
             view.insert("end", f"{stamp}  ", "time")
             tag = "console" if line.startswith(
                 (f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:", "Wired test confirmed")
             ) else next((name for prefix, name in LINK_LINE_TAGS if line.startswith(prefix)), ())
             view.insert("end", f"{line}\n", tag)
             self.log_line_count += 1
-        excess = self.log_line_count - MAX_VIEW_LINES
-        if excess > 0:
+        excess = max(0, self.log_line_count - MAX_VIEW_LINES)
+        if excess or hidden:
             first = 2 if self.trimmed_lines else 1  # line 1 holds the "removed" note once there is one
-            view.delete(f"{first}.0", f"{first + excess}.0")
+            if excess:
+                view.delete(f"{first}.0", f"{first + excess}.0")
             if self.trimmed_lines:
                 view.delete("1.0", "2.0")
-            self.trimmed_lines += excess
-            self.log_line_count = MAX_VIEW_LINES
+            self.trimmed_lines += excess + hidden
+            self.log_line_count -= excess
             view.insert("1.0", f"[{self.trimmed_lines:,} earlier line(s) removed from this view; the session "
                                "log file keeps them.]\n", "time")
         view.configure(state="disabled")
@@ -1383,6 +1443,19 @@ class SwitchGui:
 
         self.work("lan", update_adapter)
 
+    def merge_activity(self, tally):
+        first_seen, blocked = tally.take()
+        if tally.session is not self.session:
+            return
+        for protocol, stamp in first_seen.items():
+            self.show_console_activity(tally.session, protocol, stamp)
+        for (hostname, qtype), seen in blocked.items():
+            entry = self.blocked_dns.setdefault(
+                (hostname, qtype), {"hostname": hostname, "qtype": qtype, "count": 0})
+            entry["count"] += seen["count"]
+            entry["last_seen"] = seen["last_seen"]
+            entry["outcome"] = seen["outcome"]
+
     def show_console_activity(self, session, protocol, stamp):
         """Log once per server run, when the Switch's own DNS request and the
         HTTP reply to it have both been seen.
@@ -1396,23 +1469,15 @@ class SwitchGui:
                 f"HTTP reply at {self.wired_test_times['http']}."
             )
 
-    def show_blocked_dns(self, session, hostname, qtype, outcome, stamp):
-        if session is not self.session:
-            return
-        key = (hostname, qtype)
-        entry = self.blocked_dns.get(key)
-        if entry is None:
-            entry = self.blocked_dns[key] = {"hostname": hostname, "qtype": qtype, "count": 0}
-        entry["count"] += 1
-        entry["last_seen"] = stamp
-        entry["outcome"] = outcome
-
     def log_blocked_dns_summary(self):
         """Write the session's unanswered DNS names, with repeat counts, to the Activity log.
 
         The responder already logs each name the first time it is seen; this
         adds how often the console retried each one, without a line per retry.
         """
+        if self.activity_tally is not None:
+            # Counts recorded since the last GUI tick belong in this summary too.
+            self.merge_activity(self.activity_tally)
         if not self.blocked_dns:
             return
         entries = sorted(self.blocked_dns.values(), key=lambda entry: entry["count"], reverse=True)
@@ -1437,17 +1502,16 @@ class SwitchGui:
         self.wired_test_times = {}
         self.blocked_dns = {}
         session = self.session = object()
+        tally = self.activity_tally = ActivityTally(session, self.events)
 
         def console_activity(protocol, client_ip, label=None):
             # Traffic on a listen-only diagnostic port is already in the responder's own log line.
             if client_ip == self.switch_ip and protocol in ("dns", "http"):
-                stamp = datetime.now().strftime("%H:%M:%S")
-                self.events.put(("console", (session, protocol, stamp)))
+                tally.console(protocol, datetime.now().strftime("%H:%M:%S"))
 
         def blocked_dns_event(hostname, qtype, client_ip, outcome):
             if client_ip == self.switch_ip:
-                stamp = datetime.now().strftime("%H:%M:%S")
-                self.events.put(("blocked", (session, hostname, qtype, outcome, stamp)))
+                tally.blocked(hostname, qtype, outcome, datetime.now().strftime("%H:%M:%S"))
 
         recognize_switch1 = self.recognize_switch1
         dual_network = self.dual_network

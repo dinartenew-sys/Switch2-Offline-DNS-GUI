@@ -15,7 +15,7 @@ Key tech stack:
 - **GUI**: Tkinter (Python)
 - **Networking**: PowerShell scripts for Windows adapter management, custom Python DNS/HTTP responder
 - **Admin elevation**: Required at startup (ctypes.windll.shell32.IsUserAnAdmin)
-- **Builds**: PyInstaller (single-file executable)
+- **Builds**: PyInstaller (single-file executable; `build_exe.bat onedir` builds a faster-starting folder)
 
 ## Code Style & Patterns
 
@@ -72,6 +72,9 @@ If the app doesn't run with admin privileges from startup, Windows UAC prompts c
 ### Tests that touch Windows
 Never let a test change real networking or write to the real app-data folder: GUI tests patch `LOCALAPPDATA`, the prefs file and every Windows read. PowerShell helper logic is tested through `tests/support.py:run_ps_functions`, which extracts named functions from a `.ps1` with the PowerShell parser and runs them against fakes. Demo mode (`--demo`) and `--smoke-test` run without elevation, so they are the safe way to launch the app or the built exe from an agent shell.
 
+### GUI event queue
+`log()` appends to a locked line buffer and queues one `"lines"` event per batch, and responder DNS/HTTP activity is counted in an `ActivityTally` that queues one `"activity"` event per batch. Keep it that way: a per-request event let a 20,000-request loopback burst delay other events by 7 s. Status, completion and safety events still go through the queue one by one, in order.
+
 ## Workflow Preferences
 
 ### Testing
@@ -85,7 +88,8 @@ Never let a test change real networking or write to the real app-data folder: GU
 - Keep commits focused; don't batch unrelated fixes
 
 ### Building
-- Build with `build_exe.bat`. It runs the lints and unit tests, writes the resource manifest (`switch2_resources.py`), then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon, README and manifest bundled, then smoke-tests the new exe (`--smoke-test`, checked by `tools/check_smoke.py`). Don't run PyInstaller by hand; a manual run omits those files. Tool versions are pinned in `requirements-build.txt`; CI runs the same `build_exe.bat` in one job.
+- Build with `build_exe.bat`. It runs the lints and unit tests, writes the resource manifest (`switch2_resources.py`), then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon, README and manifest bundled, then smoke-tests the new exe (`--smoke-test`, checked by `tools/check_smoke.py`). Don't run PyInstaller by hand; a manual run omits those files. Tool versions are pinned in `requirements-build.txt`; CI runs the same `build_exe.bat` in one job. `build_exe.bat onedir` runs the same gates and builds `dist\Switch2_Offline_DNS_GUI\` (one folder, starts about 4x faster because nothing is unpacked at launch); CI and releases stay single-file.
+- Measure before optimising: `python tools\benchmark.py all --exe <exe>` (loopback DNS burst on the hidden demo window, payload preparation, window build, the read-only setup check, and exe launch/idle use). It changes nothing on Windows.
 - Output is `dist\Switch2_Offline_DNS_GUI.exe`. Close the running app before rebuilding, or the exe is locked.
 - Don't commit `.spec`, `build/`, or `dist/`; they're gitignored.
 

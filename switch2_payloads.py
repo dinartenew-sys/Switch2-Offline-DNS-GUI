@@ -61,13 +61,17 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def identify(path, sent_bytes: bytes) -> PayloadIdentity:
+def identify(path, sent_bytes: bytes, raw: bytes | None = None) -> PayloadIdentity:
     """Digests of the original file and of the exact approved bytes that will be sent.
+
+    Pass `raw`, the file bytes the payload was decoded from, so both digests describe
+    one read of the file; without it the file is read again.
 
     A digest identifies bytes. It does not show that the JavaScript is safe, or that
     the console ran it.
     """
-    raw = Path(path).read_bytes()
+    if raw is None:
+        raw = Path(path).read_bytes()
     return PayloadIdentity(Path(path).name, len(raw), sha256(raw), len(sent_bytes), sha256(sent_bytes))
 
 

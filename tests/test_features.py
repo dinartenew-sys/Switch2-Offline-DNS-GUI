@@ -84,6 +84,13 @@ class PayloadLibraryTests(TemporaryFolder):
         self.assertEqual((identity.file_size, identity.sent_size), (9, 6))
 
 
+    def test_identity_uses_the_bytes_already_read(self):
+        # The file is gone: the digests must come from the read that produced the payload.
+        identity = switch2_payloads.identify(self.folder / "gone.js", b"log(1)", raw=b"\xef\xbb\xbflog(1)")
+        self.assertTrue(identity.normalised)
+        self.assertEqual(identity.file_sha256, hashlib.sha256(b"\xef\xbb\xbflog(1)").hexdigest())
+
+
 class HistoryTests(TemporaryFolder):
     def test_first_failure_stays_the_headline(self):
         attempt = switch2_history.Attempt("lan_restore", build="b", adapter="Ethernet")
