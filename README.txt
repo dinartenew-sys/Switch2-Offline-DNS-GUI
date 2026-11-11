@@ -325,9 +325,12 @@ Turn the mode on in Advanced settings. While it is on:
 - Manage (other adapters) is locked, so the internet adapter cannot be
   disabled by mistake.
 
-In every mode, Apply refuses an adapter that has a default gateway, which
-is the one carrying the PC's internet connection. Choose the adapter
-connected to the dock or the offline access point instead.
+In dual-network mode, Apply also refuses an adapter that has a default
+gateway, because there that is the adapter carrying the PC's internet
+connection. Choose the adapter connected to the offline access point
+instead. The normal direct-cable setup has no such refusal: applying the
+profile to the adapter on the dock's router is expected, and Restore
+previous settings puts its gateway back.
 
 Advanced settings
 -----------------

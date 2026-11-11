@@ -262,7 +262,7 @@ class MainWindowTests(unittest.TestCase):
         self.wait_until_idle()
         self.assertEqual(self.firewall_calls, [("add", "USB Ethernet")])
 
-    def test_lan_dialog_refuses_apply_on_the_internet_adapter(self):
+    def open_lan_with_two_adapters(self):
         from switch2_lan import LanAdapter
 
         self.gui.open_lan_settings()
@@ -272,6 +272,20 @@ class MainWindowTests(unittest.TestCase):
             LanAdapter(ADAPTER_ID.lower(), "Ethernet", "Up", False, carries_internet=True),
             LanAdapter("75d0d78a-28cd-43a3-82dc-5e8218a02315", "USB Ethernet", "Up", False, carries_internet=False),
         ))
+        return dialog
+
+    def test_lan_dialog_allows_apply_on_an_adapter_with_a_gateway_in_normal_mode(self):
+        dialog = self.open_lan_with_two_adapters()
+        dialog.choice.current(0)
+        dialog.update_controls()
+        self.assertEqual(str(dialog.apply["state"]), "normal")
+        self.assertNotIn("internet connection", dialog.adapter_status["text"])
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
+
+    def test_lan_dialog_refuses_the_internet_adapter_in_dual_network_mode(self):
+        self.gui.dual_network = True
+        dialog = self.open_lan_with_two_adapters()
         dialog.choice.current(0)
         dialog.update_controls()
         self.assertEqual(str(dialog.apply["state"]), "disabled")
