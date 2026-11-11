@@ -58,6 +58,27 @@ class PayloadLibraryTests(TemporaryFolder):
         (self.folder / "library.json").write_text("{ broken", encoding="utf-8")
         self.assertEqual(switch2_payloads.load_library(self.folder / "library.json"), ())
 
+    def test_read_library_tells_a_missing_file_from_an_unreadable_one(self):
+        library = self.folder / "library.json"
+        self.assertEqual(switch2_payloads.read_library(library), ((), None))
+        for text in ("{ broken", "[1, 2]", '{"payloads": "x"}'):
+            with self.subTest(text=text):
+                library.write_text(text, encoding="utf-8")
+                entries, problem = switch2_payloads.read_library(library)
+                self.assertEqual(entries, ())
+                self.assertIn(str(library), problem)
+
+    def test_cached_library_reloads_only_when_the_file_changes(self):
+        library = self.folder / "library.json"
+        switch2_payloads.save_library((switch2_payloads.PayloadEntry(path="C:/P/A.js", name="A"),), library)
+        with mock.patch.object(switch2_payloads, "load_library", wraps=switch2_payloads.load_library) as loads:
+            first = switch2_payloads.cached_library(library)
+            self.assertEqual(switch2_payloads.cached_library(library), first)
+            self.assertEqual(loads.call_count, 1)
+            switch2_payloads.save_library(first + (switch2_payloads.PayloadEntry(path="C:/P/B.js", name="B"),),
+                                          library)
+            self.assertEqual(len(switch2_payloads.cached_library(library)), 2)
+
     def test_upsert_replaces_the_entry_for_the_same_file(self):
         first = switch2_payloads.PayloadEntry(path="C:/P/A.js", name="old")
         entries = switch2_payloads.upsert((first,), switch2_payloads.PayloadEntry(path="c:/p/a.js", name="new"))

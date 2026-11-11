@@ -589,16 +589,58 @@ class MainWindowTests(unittest.TestCase):
         tally.console("http", "12:00:01")
         self.assertEqual(events.qsize(), 2)
 
-    def test_unmerged_dns_counts_still_reach_the_stop_summary(self):
+    def test_requests_seen_while_the_server_stops_are_in_the_summary(self):
         import queue
 
         app = load_gui()
         session = self.gui.session = object()
         tally = self.gui.activity_tally = app.ActivityTally(session, queue.Queue())  # never processed
-        for _ in range(3):
-            tally.blocked("x.example", 1, "BLOCKED", "12:00:01")
-        self.gui.log_blocked_dns_summary()
-        self.wait_until(lambda: "x.example (A) - 3 requests" in self.gui.log_view.get("1.0", "end"))
+        tally.blocked("x.example", 1, "BLOCKED", "12:00:01")
+
+        class ClosingResponders:
+            def close(self):
+                # The console keeps asking until the listeners are really closed.
+                for _ in range(2):
+                    tally.blocked("x.example", 1, "BLOCKED", "12:00:02")
+
+        self.gui.responders = ClosingResponders()
+        self.gui.stop()
+        self.wait_until(lambda: "x.example (A) - 3 requests, last 12:00:02" in self.gui.log_view.get("1.0", "end"))
+        self.assertIsNone(self.gui.activity_tally)
+
+    def test_closing_still_writes_the_last_lines_to_the_session_log(self):
+        self.wait_until_idle()
+        written, closed = [], []
+        self.gui.log_file = mock.Mock(write=written.append, close=lambda: closed.append(True))
+        self.replace(self.gui.root, "destroy", lambda: None)
+        self.gui.unwritten_lines = [("12:00:00", "taken off the queue this tick")]
+        self.gui.log("logged after that")
+        self.assertTrue(self.gui.finish_close())
+        text = "".join(written)
+        self.assertIn("12:00:00  taken off the queue this tick", text)
+        self.assertIn("logged after that", text)
+        self.assertEqual((closed, self.gui.log_file), ([True], None))
+
+    def test_an_unreadable_payload_library_refuses_to_send(self):
+        import switch2_payloads
+
+        app = load_gui()
+        switch2_payloads.library_file().parent.mkdir(parents=True, exist_ok=True)
+        switch2_payloads.library_file().write_text("{ broken", encoding="utf-8")
+        self.replace(app.messagebox, "askyesno", lambda *args, **kwargs: self.fail("must not ask to send"))
+        self.gui.inject_payload_path.set(str(self.payload_file()))
+        self.gui.send_payload()
+        self.assertEqual(self.gui.inject_status["text"], "LIBRARY UNREADABLE")
+        self.wait_until(lambda: "nothing was sent" in self.gui.log_view.get("1.0", "end"))
+        self.assertNotIn("inject_send", self.gui.pending)
+
+    def test_firmware_versions_are_compared_by_number(self):
+        app = load_gui()
+        for declared, entered, same in (("20.4", "20.4.0", True), ("v20.4.0", "20.4.0", True),
+                                        ("4.0", "20.4.0", False), ("20.5.0", "20.4.0", False),
+                                        ("beta", "BETA", True), ("beta", "20.4.0", False)):
+            with self.subTest(declared=declared, entered=entered):
+                self.assertIs(app.same_version(declared, entered), same)
 
     def test_activity_from_an_earlier_server_session_is_ignored(self):
         import queue

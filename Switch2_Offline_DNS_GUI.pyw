@@ -2,6 +2,7 @@ import os
 import ipaddress
 import json
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -55,7 +56,7 @@ from switch2_injector import (
     OUTCOMES, InjectionCancelled, TransferInterrupted, check_loader, read_js, send_js, validate_target,
 )
 from switch2_history import Attempt, append_record
-from switch2_payloads import find as find_payload, identify, load_library
+from switch2_payloads import cached_library, find as find_payload, identify, read_library
 from switch2_resources import verify as verify_resources
 from switch2_tool_dialogs import ExportPreviewDialog, HistoryDialog, PayloadLibraryDialog
 
@@ -88,8 +89,6 @@ SETUP_STATES = {
     "unknown": ("UNKNOWN", "◯"),
 }
 
-# Only the record types a console connectivity test is ever likely to send;
-# anything else just falls back to "type N" rather than growing this table.
 # The injector's status while a payload operation runs, by stage.
 INJECT_STAGES = {
     "checking": "CHECKING ISOLATION…",
@@ -109,6 +108,15 @@ SEND_RESULTS = {
 # The checks that must all read "pass", freshly, before anything talks to the console:
 # the injector always, and the responder and the watchdog too in Strict offline mode.
 REQUIRED_OFFLINE_CHECKS = ("Ethernet", "Default routes", "Isolation")
+
+
+def same_version(first, second):
+    """Whether two version texts agree as far as the shorter one goes ("20.4" and "20.4.0" do;
+    "4.0" and "20.4.0" do not). Texts without numbers are compared as plain text."""
+    first_parts, second_parts = re.findall(r"\d+", first), re.findall(r"\d+", second)
+    if not first_parts or not second_parts:
+        return first.strip().casefold() == second.strip().casefold()
+    return all(int(a) == int(b) for a, b in zip(first_parts, second_parts))
 
 
 def required_checks_problem(checks):
@@ -132,6 +140,8 @@ RESTORE_NO_DNS = "Configuration restored · router ready · DNS unavailable or u
 RESTORE_FAILED = "Recovery failed · the backup is kept for another attempt"
 
 
+# Only the record types a console connectivity test is ever likely to send;
+# anything else just falls back to "type N" rather than growing this table.
 DNS_QTYPE_NAMES = {
     1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX",
     16: "TXT", 28: "AAAA", 33: "SRV", 41: "OPT", 65: "HTTPS",
@@ -198,6 +208,9 @@ class SwitchGui:
         # all, so a burst of responder lines cannot hold status events back.
         self.pending_lines = []
         self.pending_lines_lock = threading.Lock()
+        # Lines taken off the queue in the current tick but not yet written; the file
+        # gets them even when that tick closes the window.
+        self.unwritten_lines = []
         self.activity_tally = None
         # Separate, explicit CivSwitch JS sender. Never auto-send on connect.
         self.inject_target_ip = tk.StringVar(value=self.switch_ip)
@@ -602,7 +615,7 @@ class SwitchGui:
         """A note when the payload's declared firmware differs from the one the user entered."""
         declared = entry.requires_firmware.strip() if entry is not None else ""
         entered = self.console_details.get("firmware", "").strip()
-        if declared and entered and declared.casefold() not in entered.casefold():
+        if declared and entered and not same_version(declared, entered):
             return (f"Note: the payload declares firmware {declared}, but you entered {entered}. Neither is "
                     "verified; check before sending.")
         return ""
@@ -624,7 +637,13 @@ class SwitchGui:
             self.inject_status.configure(text="INVALID JS FILE", fg=RED)
             self.log(f"Injector: {exc}")
             return
-        entry = find_payload(load_library(), path)
+        entries, library_problem = read_library()
+        if library_problem is not None:
+            self.inject_status.configure(text="LIBRARY UNREADABLE", fg=RED)
+            self.log(f"Injector: {library_problem} A trusted digest saved there could not be checked, so "
+                     "nothing was sent. Fix or remove that file, then try again.")
+            return
+        entry = find_payload(entries, path)
         host, port = target
         context = dict(target=f"{host}:{port}", **self.adapter_context(),
                        payload=identity.file_name, bytes=identity.sent_size,
@@ -736,7 +755,7 @@ class SwitchGui:
             return "Waiting for Windows to finish the current request."
         if not self.inject_payload_path.get():
             return "Send JS: choose a .js file with Browse JS or Library first."
-        entry = find_payload(load_library(), self.inject_payload_path.get())
+        entry = find_payload(cached_library(), self.inject_payload_path.get())
         mismatch = self.firmware_mismatch(entry)
         if mismatch:
             return mismatch.removeprefix("Note: ")
@@ -1012,7 +1031,7 @@ class SwitchGui:
         self.status_dot.configure(fg=color)
 
     def process_events(self):
-        lines = []
+        lines = self.unwritten_lines = []
         for _ in range(200):
             try:
                 kind, value = self.events.get_nowait()
@@ -1052,6 +1071,7 @@ class SwitchGui:
                 return
         if lines:
             self.write_log(lines)
+        self.unwritten_lines = []
         self.root.after(60, self.process_events)
 
     def write_log(self, lines):
@@ -1082,10 +1102,12 @@ class SwitchGui:
         view.configure(state="disabled")
         if at_end:
             view.see("end")
-        if self.log_file is not None:
+        self.write_log_file(lines)
+
+    def write_log_file(self, lines):
+        if self.log_file is not None and lines:
             try:
-                content = "".join(f"{stamp}  {line}\n" for stamp, line in lines)
-                self.log_file.write(content)
+                self.log_file.write("".join(f"{stamp}  {line}\n" for stamp, line in lines))
             except OSError:
                 pass
 
@@ -1443,9 +1465,11 @@ class SwitchGui:
 
         self.work("lan", update_adapter)
 
-    def merge_activity(self, tally):
+    def merge_activity(self, tally, *, ended_session=False):
+        """Fold a tally into this session's counts; `ended_session` accepts the tally of a
+        server run that has just stopped, which is no longer the current session."""
         first_seen, blocked = tally.take()
-        if tally.session is not self.session:
+        if tally.session is not self.session and not ended_session:
             return
         for protocol, stamp in first_seen.items():
             self.show_console_activity(tally.session, protocol, stamp)
@@ -1469,15 +1493,15 @@ class SwitchGui:
                 f"HTTP reply at {self.wired_test_times['http']}."
             )
 
-    def log_blocked_dns_summary(self):
+    def log_blocked_dns_summary(self, tally=None):
         """Write the session's unanswered DNS names, with repeat counts, to the Activity log.
 
         The responder already logs each name the first time it is seen; this
         adds how often the console retried each one, without a line per retry.
         """
-        if self.activity_tally is not None:
+        if tally is not None:
             # Counts recorded since the last GUI tick belong in this summary too.
-            self.merge_activity(self.activity_tally)
+            self.merge_activity(tally, ended_session=True)
         if not self.blocked_dns:
             return
         entries = sorted(self.blocked_dns.values(), key=lambda entry: entry["count"], reverse=True)
@@ -1592,7 +1616,6 @@ class SwitchGui:
             return
         self.show_status("STOPPING SERVER", AMBER)
         self.cancel_isolation_check()
-        self.log_blocked_dns_summary()
         self.session = None
         if self.test_cancel is not None:
             self.test_cancel.set()
@@ -1660,6 +1683,10 @@ class SwitchGui:
             if not result:
                 self.session = None
         elif operation == "stop":
+            if result:
+                # The listeners are closed now, so the tally holds every request they saw.
+                tally, self.activity_tally = self.activity_tally, None
+                self.log_blocked_dns_summary(tally)
             if result or self.closing:
                 self.responders = None
             if result:
@@ -1859,6 +1886,12 @@ class SwitchGui:
                            "inject_check", "inject_send"}:
             return False
         if self.log_file is not None:
+            # The panel is going away, but the file still gets this tick's lines and
+            # anything logged since.
+            with self.pending_lines_lock:
+                remaining, self.pending_lines = self.pending_lines, []
+            self.write_log_file(self.unwritten_lines + remaining)
+            self.unwritten_lines = []
             try:
                 self.log_file.close()
             except OSError:

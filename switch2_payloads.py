@@ -106,15 +106,49 @@ def _entry_from_data(row) -> PayloadEntry | None:
 
 
 def load_library(path: Path | None = None) -> tuple[PayloadEntry, ...]:
-    """Saved entries, favourites first, then by name; an unreadable file gives none."""
+    """Saved entries, favourites first, then by name; an unreadable file gives none.
+
+    Use read_library() where an unreadable file must not pass for an empty one.
+    """
+    return read_library(path)[0]
+
+
+def read_library(path: Path | None = None) -> tuple[tuple[PayloadEntry, ...], str | None]:
+    """(entries, problem). A missing file is an empty library with no problem; a file
+    that exists but cannot be read or is not a library gives no entries and a problem.
+    """
+    target = path or library_file()
     try:
-        data = json.loads((path or library_file()).read_text(encoding="utf-8"))
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return (), None
     except (OSError, ValueError):
-        return ()
-    rows = data.get("payloads", ()) if isinstance(data, dict) else ()
-    entries = [entry for entry in map(_entry_from_data, rows[:MAX_ENTRIES] if isinstance(rows, list) else ())
-               if entry is not None]
-    return tuple(sorted(entries, key=lambda entry: (not entry.favourite, entry.title.casefold())))
+        return (), f"The payload library {target} could not be read."
+    if not isinstance(data, dict) or not isinstance(data.get("payloads", []), list):
+        return (), f"The payload library {target} is not in the expected format."
+    rows = data.get("payloads", ())
+    entries = [entry for entry in map(_entry_from_data, rows[:MAX_ENTRIES]) if entry is not None]
+    return tuple(sorted(entries, key=lambda entry: (not entry.favourite, entry.title.casefold()))), None
+
+
+_cache = {"key": None, "entries": ()}
+
+
+def cached_library(path: Path | None = None) -> tuple[PayloadEntry, ...]:
+    """load_library(), re-read only when the file's size or modification time changes.
+
+    For display hints only: sending always reads the library afresh.
+    """
+    target = path or library_file()
+    try:
+        stat = target.stat()
+        key = (str(target), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = (str(target), None, None)
+    if _cache["key"] != key:
+        _cache["entries"] = load_library(target)
+        _cache["key"] = key
+    return _cache["entries"]
 
 
 def save_library(entries, path: Path | None = None) -> bool:

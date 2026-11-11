@@ -113,7 +113,10 @@ def append_record(record, path: Path | None = None) -> bool:
                 file.write(line)
             if target.stat().st_size > MAX_HISTORY_BYTES:
                 lines = target.read_text(encoding="utf-8").splitlines(keepends=True)
-                target.write_text("".join(lines[-KEEP_RECORDS:]), encoding="utf-8")
+                # Write a copy and swap it in, so a crash mid-write cannot empty the history.
+                temporary = target.with_suffix(".tmp")
+                temporary.write_text("".join(lines[-KEEP_RECORDS:]), encoding="utf-8")
+                temporary.replace(target)
             return True
         except OSError:
             return False
