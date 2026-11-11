@@ -6,7 +6,7 @@ Use **Haiku 5.5** as the default model for this project. It provides improved re
 ## Project Overview
 **Switch 2 Offline DNS GUI** is a Windows GUI application that allows users to:
 - Configure offline DNS settings for Nintendo Switch 2 testing
-- Manage Ethernet adapter IPv4 settings (applying/restoring CIVSWITCH LAN profile at 192.168.77.1/24)
+- Manage Ethernet adapter IPv4 settings (applying/restoring the CIVSWITCH LAN profile: 192.168.77.1/24 by default, configurable in Advanced settings; `switch2_config.py` holds and validates it, and the LAN, firewall and adapter helpers take it as parameters)
 - Monitor pre-flight setup checks (Ethernet, Default Routes, Firewall)
 - Run a local DNS/HTTP responder to intercept Switch requests
 - View real-time logs and network diagnostics

@@ -33,10 +33,6 @@ class LanProfile:
     def mask(self) -> str:
         return str(ipaddress.IPv4Network(f"0.0.0.0/{self.prefix}").netmask)
 
-    @property
-    def network(self) -> ipaddress.IPv4Network:
-        return ipaddress.ip_network(f"{self.pc_ip}/{self.prefix}", strict=False)
-
 
 DEFAULT_PROFILE = LanProfile(DEFAULT_PC_IP, DEFAULT_SWITCH_IP, DEFAULT_PREFIX)
 

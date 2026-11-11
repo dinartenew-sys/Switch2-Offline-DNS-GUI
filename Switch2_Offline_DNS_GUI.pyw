@@ -30,7 +30,7 @@ from switch2_dialogs import (
     ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, RENEW_TEXT, TEXT,
     AdvancedSettingsDialog, LanSettingsDialog, OtherAdaptersDialog, button, label,
 )
-from switch2_config import DEFAULT_PREFIX, load_profile
+from switch2_config import DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, load_profile
 from switch2_firewall import run_firewall
 from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
@@ -44,8 +44,6 @@ from switch2_injector import (
 )
 
 
-PC_IP = "192.168.77.1"
-SWITCH_IP = "192.168.77.2"
 DNS_PORT = 53
 HTTP_PORT = 80
 ROUTER_CHECK_INTERVAL = 4
@@ -82,8 +80,8 @@ DNS_QTYPE_NAMES = {
 
 
 class SwitchGui:
-    def __init__(self, root, host=PC_IP, dns_port=DNS_PORT, http_port=HTTP_PORT, switch_ip=SWITCH_IP,
-                 prefix=DEFAULT_PREFIX):
+    def __init__(self, root, host=DEFAULT_PC_IP, dns_port=DNS_PORT, http_port=HTTP_PORT,
+                 switch_ip=DEFAULT_SWITCH_IP, prefix=DEFAULT_PREFIX):
         self.root = root
         self.host = host
         self.switch_ip = switch_ip
@@ -965,7 +963,7 @@ class SwitchGui:
             detail.configure(text=message)
 
     def open_lan_settings(self):
-        profile_mask = ipaddress.IPv4Network(f"0.0.0.0/{self.prefix}").netmask
+        profile_mask = LanProfile(self.host, self.switch_ip, self.prefix).mask
         self.lan_dialog = LanSettingsDialog(
             self.root, self.refresh_lan_adapters, self.change_lan, self.dismiss_lan_settings, self.renew_ipv4,
             profile_text=f"{self.host} / {profile_mask}    •    No IPv4 gateway or DNS servers",
