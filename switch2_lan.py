@@ -17,37 +17,20 @@ ADAPTERS_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-# NCF_PHYSICAL marks the network device drivers that bind physical hardware.
-$physical = @{}
-$canReadPhysical = $true
-try {
-    $adapterClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-    foreach ($key in Get-ChildItem -LiteralPath $adapterClass) {
-        if ($key.PSChildName -notmatch '^\d{4}$') { continue }
-        $driver = Get-ItemProperty -LiteralPath $key.PSPath
-        if ($driver.NetCfgInstanceId -and ($driver.Characteristics -band 4)) {
-            $physical[([guid]$driver.NetCfgInstanceId).ToString('D')] = $true
-        }
-    }
-}
-catch { $canReadPhysical = $false }
-
-$wiredTypes = 'Ethernet', 'Ethernet3Megabit', 'FastEthernetT', 'FastEthernetFx', 'GigabitEthernet'
-$adapters = foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-    if ([string]$adapter.NetworkInterfaceType -notin $wiredTypes) { continue }
+# The same physical-Ethernet filter the LAN helper applies, so the dialog never
+# offers an adapter (Hyper-V switch, Bluetooth, kernel debugger) the helper then refuses.
+$adapters = foreach ($adapter in Get-NetAdapter -Physical) {
+    if ($adapter.InterfaceType -ne 6 -or -not $adapter.HardwareInterface -or $adapter.Virtual -or
+        $adapter.NdisPhysicalMedium -notin @(0, 14)) { continue }
     $id = [guid]::Empty
-    if (-not [guid]::TryParse($adapter.Id, [ref]$id)) { continue }
-    $adapterId = $id.ToString('D')
-    if ($canReadPhysical -and -not $physical.ContainsKey($adapterId)) { continue }
-    # A default gateway (IPv4 or IPv6) means this adapter carries the PC's internet connection.
-    $gateways = @($adapter.GetIPProperties().GatewayAddresses | Where-Object {
-        $null -ne $_.Address -and $_.Address.ToString() -ne '0.0.0.0'
-    })
+    if (-not [guid]::TryParse([string]$adapter.InterfaceGuid, [ref]$id)) { continue }
+    # A default route (IPv4 or IPv6) means this adapter carries the PC's internet connection.
+    $routes = @(Get-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0', '::/0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
     [pscustomobject]@{
-        id = $adapterId
+        id = $id.ToString('D')
         name = $adapter.Name
-        status = [string]$adapter.OperationalStatus
-        has_default_route = ($gateways.Count -gt 0)
+        status = [string]$adapter.Status
+        has_default_route = ($routes.Count -gt 0)
     }
 }
 ConvertTo-Json -InputObject @($adapters | Where-Object { $null -ne $_ }) -Compress

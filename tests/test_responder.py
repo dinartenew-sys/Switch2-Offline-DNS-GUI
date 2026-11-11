@@ -84,6 +84,20 @@ class LiveLoopbackTests(unittest.TestCase):
         finally:
             responders.close()
 
+    def test_listeners_own_their_ports(self):
+        from switch2_offline_dns_http import (
+            DiagnosticTCPHandler, DiagnosticTCPServer, DNSHandler, DNSServer, WebHandler, WebServer,
+        )
+        for server_class, handler in ((DNSServer, DNSHandler), (WebServer, WebHandler),
+                                      (DiagnosticTCPServer, DiagnosticTCPHandler)):
+            with self.subTest(server=server_class.__name__):
+                first = server_class(('127.0.0.1', 0), handler)
+                try:
+                    with self.assertRaises(OSError):
+                        server_class(('127.0.0.1', first.server_address[1]), handler).server_close()
+                finally:
+                    first.server_close()
+
     def test_client_restriction_ignores_other_ips(self):
         dns_port, http_port = free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_STREAM)
         responders = Responders('127.0.0.1', dns_port, http_port, lambda line: None,
