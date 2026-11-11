@@ -38,7 +38,8 @@ from switch2_dialogs import (
 )
 from switch2_theme_enhanced import CHIP_BG, NOTICE_BG, PILL, SELECTION, TIMESTAMP
 from switch2_config import (
-    DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, app_data_dir, load_profile, load_setting,
+    DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, app_data_dir, load_console_details,
+    load_profile, load_setting,
 )
 from switch2_firewall import run_firewall
 from switch2_lan import any_backup_saved, list_lan_adapters, run_lan
@@ -123,6 +124,14 @@ def required_checks_problem(checks):
     return None
 
 
+# The named states after a Restore. Each is a reading of Windows settings; none of them
+# is a lookup or web test, and a Windows "internet" icon is not taken as recovery.
+RESTORE_WAITING = "Configuration restored · waiting for the router's IPv4 lease"
+RESTORE_READY = "Configuration restored · router ready · DNS listed"
+RESTORE_NO_DNS = "Configuration restored · router ready · DNS unavailable or unverified"
+RESTORE_FAILED = "Recovery failed · the backup is kept for another attempt"
+
+
 DNS_QTYPE_NAMES = {
     1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX",
     16: "TXT", 28: "AAAA", 33: "SRV", 41: "OPT", 65: "HTTPS",
@@ -182,6 +191,8 @@ class SwitchGui:
         # Strict offline mode: the responder also needs fresh, complete passes of every
         # required check to start, and a watchdog re-checks them in either mode.
         self.strict_offline = load_setting("strict_offline", False)
+        # What the user says about their console (Advanced settings); never verified.
+        self.console_details = load_console_details()
         self.session_strict = False
         self.isolation_timer = None
         self.advanced_dialog = None
@@ -210,6 +221,8 @@ class SwitchGui:
         # Last Apply/Restore result, kept after the LAN dialog closes so Copy
         # diagnostics can still report it.
         self.last_lan_result = None
+        # The latest named Restore state (RESTORE_*), for the status line and diagnostics.
+        self.restore_state = None
 
         # Blocked DNS queries seen from the Switch 2 this session, grouped by
         # (hostname, qtype) with a running count and last-seen time, and the
@@ -429,6 +442,7 @@ class SwitchGui:
         route, detail, interface_index = check_target_route(self.host, self.prefix, target)
         if attempt is not None:
             attempt.checks(((f"Route to {target}", route, detail),))
+            attempt.add_context(source=self.host, interface_index=interface_index)
         if route != "pass":
             raise RuntimeError(f"Offline check failed (Route to {target}: {route}). {detail}")
         # These are read-only software checks, not absolute proof of physical isolation.
@@ -458,6 +472,10 @@ class SwitchGui:
     def start_attempt(self, kind, **context):
         return Attempt(kind, build=build_id(), demo=self.demo, **context)
 
+    def adapter_context(self):
+        """Which PC adapter an attempt used, as far as the app knows it."""
+        return {"adapter": self.offline_adapter_name(), "adapter_id": self.lan_adapter_id}
+
     def save_attempt(self, attempt, outcome, detail=""):
         if attempt is not None:
             append_record(attempt.finish(outcome, detail))
@@ -477,7 +495,8 @@ class SwitchGui:
             return
         self.inject_cancel = threading.Event()
         host, port = target
-        attempt = self.inject_attempt = self.start_attempt("loader_check", target=f"{host}:{port}")
+        attempt = self.inject_attempt = self.start_attempt("loader_check", target=f"{host}:{port}",
+                                                           **self.adapter_context())
         progress = self.stage_reporter(attempt)
         self.inject_status.configure(text=INJECT_STAGES["checking"], fg=AMBER)
 
@@ -519,10 +538,25 @@ class SwitchGui:
                 ("loader", entry.requires_loader), ("firmware", entry.requires_firmware)) if value]
             if declared:
                 lines.append(f"Declared requirements (not verified): {', '.join(declared)}.")
+        console = [f"{name} {value}" for name, value in self.console_details.items() if value]
+        if console:
+            lines.append(f"Your console, as you entered it (not verified): {', '.join(console)}.")
+        mismatch = self.firmware_mismatch(entry)
+        if mismatch:
+            lines.append(mismatch)
         lines += ["", "CivSwitch may immediately execute this JavaScript. Only send a file you have reviewed "
                       "and trust. The digest identifies these bytes; it does not show they are safe. A fresh "
                       "Windows network, isolation and route check runs before transfer."]
         return "\n".join(lines)
+
+    def firmware_mismatch(self, entry):
+        """A note when the payload's declared firmware differs from the one the user entered."""
+        declared = entry.requires_firmware.strip() if entry is not None else ""
+        entered = self.console_details.get("firmware", "").strip()
+        if declared and entered and declared.casefold() not in entered.casefold():
+            return (f"Note: the payload declares firmware {declared}, but you entered {entered}. Neither is "
+                    "verified; check before sending.")
+        return ""
 
     def send_payload(self):
         if self.injector_busy():
@@ -543,10 +577,13 @@ class SwitchGui:
             return
         entry = find_payload(load_library(), path)
         host, port = target
-        context = dict(target=f"{host}:{port}", payload=identity.file_name, bytes=identity.sent_size,
+        context = dict(target=f"{host}:{port}", **self.adapter_context(),
+                       payload=identity.file_name, bytes=identity.sent_size,
                        sha256=identity.sent_sha256,
                        file_sha256=identity.file_sha256 if identity.normalised else None,
-                       library_entry=entry.title if entry else None)
+                       library_entry=entry.title if entry else None,
+                       console_firmware_declared=self.console_details.get("firmware") or None,
+                       payload_firmware_declared=(entry.requires_firmware or None) if entry else None)
         if entry is not None and entry.expected_sha256 and entry.expected_sha256 != identity.sent_sha256:
             self.inject_status.configure(text="DIGEST MISMATCH", fg=RED)
             message = (f"{identity.file_name} no longer matches its trusted digest in the library "
@@ -650,6 +687,10 @@ class SwitchGui:
             return "Waiting for Windows to finish the current request."
         if not self.inject_payload_path.get():
             return "Send JS: choose a .js file with Browse JS or Library first."
+        entry = find_payload(load_library(), self.inject_payload_path.get())
+        mismatch = self.firmware_mismatch(entry)
+        if mismatch:
+            return mismatch.removeprefix("Note: ")
         rows = [(name, *self.setup_results[name]) for name in self.setup_results]
         problem = required_checks_problem(rows)
         if problem is not None:
@@ -947,8 +988,9 @@ class SwitchGui:
                 generation, watch = value
                 if (generation is self.ip_generation and watch is self.router_watch and not watch.is_set()
                         and "renew" not in self.pending):
+                    self.restore_state = RESTORE_WAITING
                     self.show_router_status(
-                        "Still waiting for router IPv4. Reconnect the router cable and click Refresh.", AMBER
+                        f"{RESTORE_WAITING}. Still waiting: reconnect the router cable and click Refresh.", AMBER
                     )
             elif self.finish(*value):
                 return
@@ -1052,6 +1094,9 @@ class SwitchGui:
                     lines.append(f"    {detail_line}")
         lines.append("")
 
+        lines.append(f"Restore state:   {self.restore_state or 'No restore this session.'}")
+        lines.append("")
+
         lines.append("Setup check:")
         for name in SETUP_ROWS:
             row_state, row_detail = self.setup_results.get(name, ("unknown", "Not checked yet."))
@@ -1129,6 +1174,11 @@ class SwitchGui:
         if self.closing or "lan" in self.pending:
             return
         self.refresh_setup()
+        # A cable change can change routes and the offline adapter, so a watched
+        # session re-checks now instead of waiting for the next 30-second check.
+        if self.responders is not None and self.isolation_timer is not None:
+            self.cancel_isolation_check()
+            self.run_isolation_check()
 
     def report_lan_ipv4(self, generation, adapter_id):
         read_at = monotonic()
@@ -1166,12 +1216,17 @@ class SwitchGui:
                              "Check that the router hands out DNS, then click Refresh.")
                 watch.set()
             if dns:
-                self.show_router_status(f"Router IPv4 ready   •   Gateway {state.gateway}   •   DNS {dns}", ACCENT)
+                self.restore_state = RESTORE_READY
+                self.show_router_status(f"{RESTORE_READY}: {dns} (gateway {state.gateway}; settings read, "
+                                        "not a lookup test)", ACCENT)
             else:
-                self.show_router_status(f"Router IPv4 ready   •   Gateway {state.gateway}   •   No DNS server yet",
+                self.restore_state = RESTORE_NO_DNS
+                self.show_router_status(f"{RESTORE_NO_DNS}: no DNS server listed (gateway {state.gateway}).",
                                         AMBER)
         elif watch.is_set():
-            self.show_router_status("Router IPv4 unavailable. Check the Ethernet link and click Refresh.", AMBER)
+            self.restore_state = RESTORE_WAITING
+            self.show_router_status(f"{RESTORE_WAITING}: the router address went away. Check the Ethernet "
+                                    "link and click Refresh.", AMBER)
         else:
             self.refresh_renew_buttons()
 
@@ -1190,9 +1245,10 @@ class SwitchGui:
 
     def watch_router_after_restore(self):
         self.router_dialog = self.lan_dialog
+        self.restore_state = RESTORE_WAITING
         self.start_router_poll()
         self.show_router_status(
-            "Settings restored. Waiting for router IPv4… Connect Ethernet to your router.", AMBER
+            f"{RESTORE_WAITING}… Connect Ethernet to your router.", AMBER
         )
 
     def start_router_poll(self):
@@ -1566,8 +1622,8 @@ class SwitchGui:
                 self.lan_dialog.set_busy(False)
             if not self.closing and self.router_watch and not self.router_watch.is_set():
                 self.start_router_poll()
-                message = ("Waiting for router IPv4…" if result else
-                           "Still waiting for router IPv4. See the Activity log for the renewal result.")
+                message = (f"{RESTORE_WAITING}…" if result else
+                           f"{RESTORE_WAITING}. See the Activity log for the renewal result.")
                 self.show_router_status(message, AMBER)
         elif operation == "lan":
             status, message, details, action = result or (
@@ -1580,6 +1636,9 @@ class SwitchGui:
             attempt, self.lan_attempt = self.lan_attempt, None
             if attempt is not None and status == "failed":
                 attempt.fail(message)
+            if action == "restore" and status == "failed":
+                self.restore_state = RESTORE_FAILED
+                self.log(f"{RESTORE_FAILED}.")
             self.save_attempt(attempt, status)
             color = {"ready": ACCENT, "pending": AMBER, "failed": RED}[status]
             self.lan_dialog.show_feedback(

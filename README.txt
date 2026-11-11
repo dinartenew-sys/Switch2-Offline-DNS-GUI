@@ -78,10 +78,15 @@ Payload library, digests and history
   send. When an entry has a trusted digest, Send JS refuses different bytes
   before asking. A digest identifies bytes; it does not make them safe.
 - History... lists every LAN change, full sequence, loader check and send,
-  with the checks it relied on (and when they were read), its stages, the
-  first failure kept apart from later errors, and the outcome. Filter by
-  date, action and result, and export one attempt. History is a record
-  only: nothing in it resumes an operation or sends anything again.
+  with the PC adapter it used, the checks it relied on (and when they were
+  read), its stages, the first failure kept apart from later errors, and the
+  outcome. Filter by date, action and result, page through 100 at a time,
+  and export one attempt. History is a record only: nothing in it resumes an
+  operation or sends anything again.
+- Advanced settings, "Your console": type your firmware (e.g. 20.4.0) and
+  loader. The app cannot read these from the console, so they are always
+  shown as declared by you. Send JS shows them, and notes when a library
+  payload declares a different firmware; neither side is verified.
 
 Strict offline mode
 -------------------
@@ -91,7 +96,8 @@ routes and Isolation (forwarding, Internet Connection Sharing and network
 bridging) and refuses unless all three pass; unknown or unreadable counts as
 not passing. While the server runs, a watchdog repeats those checks every 30
 seconds in either network mode and stops the server if any of them stops
-passing. Check loader and Send JS need the same passes in every mode.
+passing. Unplugging or reconnecting the Ethernet cable triggers the same
+check at once. Check loader and Send JS need the same passes in every mode.
 
 What the checks can and cannot prove
 ------------------------------------
@@ -329,12 +335,21 @@ Windows has automatic IPv4 back on but still holds the toolkit's own
 profile address, it removes that one address and retries once. It never
 removes any other address or forces a static adapter to DHCP.
 
-After a confirmed Restore the app renews a DHCP adapter's lease and clears
-the Windows DNS cache (that cache is PC-wide; a failure to clear it is
-reported on its own and does not undo the restore). The status line then
-shows the DNS servers Windows lists for the adapter - a reading of the
-settings, not a lookup test. If one website still will not load while
-others do, restart the browser; the app does not touch browsers.
+After a confirmed Restore the app renews a DHCP adapter's lease. If that
+leaves the adapter without a router address, it releases and renews that
+one adapter once - never every adapter, so the internet adapter in
+dual-network mode is untouched. It then clears the Windows DNS cache (that
+cache is PC-wide; a failure to clear it is reported on its own and does not
+undo the restore). The log records the settings before and after.
+
+The status line names the state, read from Windows settings only (never a
+lookup or web test, and a Windows "internet" icon is not taken as proof):
+  Configuration restored · waiting for the router's IPv4 lease
+  Configuration restored · router ready · DNS listed
+  Configuration restored · router ready · DNS unavailable or unverified
+  Recovery failed · the backup is kept for another attempt
+Copy diagnostics includes the latest one. If one website still will not
+load while others do, restart the browser; the app does not touch browsers.
 
 After a successful Restore, the app shows Waiting for router IPv4 while
 Windows obtains an address and gateway. You can close the LAN settings

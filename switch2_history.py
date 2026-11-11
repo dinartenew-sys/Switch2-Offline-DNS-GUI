@@ -151,6 +151,8 @@ def summary(record):
     """One line for the history list."""
     context = record.get("context", {})
     target = context.get("target") or context.get("adapter") or ""
+    if context.get("target") and context.get("adapter"):
+        target = f"{context['target']} via {context['adapter']}"
     payload = context.get("payload")
     parts = [str(record.get("started", "")).replace("T", " "), record.get("action", record.get("kind", "")),
              str(record.get("outcome", "unfinished")).upper().replace("_", " ")]

@@ -597,6 +597,120 @@ class MainWindowTests(unittest.TestCase):
         result = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual((result["resources"], result["tk"], result["build"]), ("ok", "ok", BUILD_ID))
 
+    def test_after_restore_the_status_names_the_dns_state(self):
+        from switch2_preflight import LanIPv4Status
+
+        app = load_gui()
+        cases = (
+            (("192.168.0.1",), app.RESTORE_READY, "192.168.0.1"),
+            ((), app.RESTORE_NO_DNS, "no DNS server listed"),
+        )
+        for dns, state, text in cases:
+            with self.subTest(dns=dns):
+                self.gui.router_watch = threading.Event()
+                status = LanIPv4Status(ADAPTER_ID.lower(), "Ethernet", "192.168.0.10", "192.168.0.1", True,
+                                       True, True, dns)
+                self.gui.show_lan_ipv4(self.gui.ip_generation, time.monotonic(), status)
+                self.assertEqual(self.gui.restore_state, state)
+                self.assertIn(text, self.gui.router_status["text"])
+                self.assertIn(f"Restore state:   {state}", self.gui.build_diagnostics_report())
+                self.gui.stop_router_watch()
+
+    def test_a_failed_restore_is_named_and_keeps_the_backup_message(self):
+        app = load_gui()
+        self.replace(app, "run_lan", lambda action, adapter_id, log, **options: (
+            log("Restoring the adapter's previous IPv4 settings…"),
+            log("Windows could not restore the IPv4 settings. The backup is still available."), "failed")[-1])
+        dialog = self.open_lan_with_two_adapters()
+        dialog.choice.current(1)
+        dialog.submit("restore")
+        self.wait_until(lambda: "lan" not in self.gui.pending)
+        self.assertEqual(self.gui.restore_state, app.RESTORE_FAILED)
+        self.assertIn("backup is still available", dialog.feedback["text"])
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
+
+    def test_dual_network_restore_touches_only_the_offline_adapter(self):
+        app = load_gui()
+        requests = []
+        self.replace(app, "run_lan", lambda action, adapter_id, log, **options: (
+            requests.append((action, adapter_id, options.get("refuse_internet_adapter"))), "ready")[-1])
+        self.gui.dual_network = True
+        dialog = self.open_lan_with_two_adapters()
+        dialog.choice.current(1)  # the offline USB adapter; Ethernet carries the internet
+        dialog.submit("restore")
+        self.wait_until(lambda: "lan" not in self.gui.pending)
+        self.assertEqual(requests, [("restore", "75d0d78a-28cd-43a3-82dc-5e8218a02315", True)])
+        self.assertEqual(self.adapter_requests, [])  # no adapter was disabled or enabled
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
+
+    def test_history_records_which_adapter_a_send_used(self):
+        from switch2_demo import LoopbackLoader
+        from switch2_preflight import LanIPv4Status
+
+        loader = LoopbackLoader().start()
+        self.addCleanup(loader.close)
+        self.gui.lan_adapter_id = ADAPTER_ID.lower()
+        self.gui.lan_ipv4 = LanIPv4Status(ADAPTER_ID.lower(), "USB Ethernet", self.gui.host, None, False)
+        self.gui.inject_target_port.set(str(loader.port))
+        self.send_and_wait(self.payload_file())
+        context = self.history()[0]["context"]
+        self.assertEqual((context["adapter"], context["adapter_id"], context["source"]),
+                         ("USB Ethernet", ADAPTER_ID.lower(), self.gui.host))
+
+    def test_history_dialog_pages_long_lists(self):
+        import switch2_tool_dialogs
+        from switch2_history import Attempt, append_record
+
+        for _ in range(7):
+            append_record(Attempt("loader_check", build="b").finish("absent"))
+        self.replace(switch2_tool_dialogs, "HISTORY_PAGE_SIZE", 3)
+        dialog = switch2_tool_dialogs.HistoryDialog(self.root, self.gui)
+        self.assertEqual((dialog.list.size(), dialog.page_label["text"]), (3, "Page 1 of 3"))
+        self.assertEqual(str(dialog.previous_button["state"]), "disabled")
+        dialog.turn(1)
+        dialog.turn(1)
+        self.assertEqual((dialog.list.size(), dialog.page_label["text"]), (1, "Page 3 of 3"))
+        self.assertEqual(str(dialog.next_button["state"]), "disabled")
+        dialog.dismiss()
+
+    def test_a_link_change_rechecks_a_watched_session_at_once(self):
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 3600)  # only the link change can trigger it
+        self.gui.strict_offline = True
+        unreadable = (("Ethernet", "unknown", "Unable to read."), ("Default routes", "pass", ""),
+                      ("Isolation", "pass", ""), ("Firewall", "pass", ""))
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        self.setup_rows = [unreadable]
+        self.gui.events.put(("link", False))
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertIn("Ethernet: Unable to read.", self.gui.log_view.get("1.0", "end"))
+
+    def test_console_details_are_saved_and_shown_as_declared(self):
+        import switch2_payloads
+
+        dialog = self.open_advanced()
+        dialog.firmware_var.set("20.4.0")
+        dialog.apply()
+        self.assertEqual(json.loads(self.prefs_file.read_text(encoding="utf-8"))["console"]["firmware"], "20.4.0")
+        payload = self.payload_file()
+        switch2_payloads.save_library((switch2_payloads.PayloadEntry(
+            path=str(payload), name="New", requires_firmware="21.0.0"),))
+        self.gui.inject_payload_path.set(str(payload))
+        self.assertIn("declares firmware 21.0.0, but you entered 20.4.0", self.gui.inject_hint["text"])
+        questions = self.send_and_wait(payload, confirm=False)
+        self.assertIn("Your console, as you entered it (not verified): firmware 20.4.0", questions[0])
+        self.assertIn("Neither is verified", questions[0])
+
+    def test_console_details_refuse_odd_text(self):
+        dialog = self.open_advanced()
+        dialog.loader_var.set("x" * 80)
+        dialog.apply()
+        self.assertIn("under 64 characters", dialog.feedback["text"])
+        dialog.dismiss()
+
     def show_clear_state(self, lan_state, backup):
         self.gui.firewall_rules_active = False
         self.gui.lan_ipv4 = lan_state

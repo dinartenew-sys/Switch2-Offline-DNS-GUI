@@ -193,13 +193,21 @@ class PayloadLibraryDialog:
         self.gui.refresh_buttons()
 
 
+HISTORY_PAGE_SIZE = 100
+
+
 class HistoryDialog:
-    """Past attempts, filtered by date, action and result. A record is never re-run."""
+    """Past attempts, filtered by date, action and result, a page at a time.
+
+    A record is never re-run.
+    """
 
     def __init__(self, root, gui):
         self.gui = gui
         self.records = load_records(demo=gui.demo)
+        self.matching = []
         self.shown = []
+        self.page = 0
         self.window, panel = ui.open_dialog(root, "Attempt history" + (" (demo)" if gui.demo else ""),
                                             self.dismiss)
         ui.label(panel, "A record of what each attempt did and the checks it relied on. Nothing here "
@@ -233,17 +241,39 @@ class HistoryDialog:
         actions.pack(fill="x", pady=(10, 0))
         ui.button(actions, "Export selected…", self.export).pack(side="left")
         ui.button(actions, "Close", self.dismiss).pack(side="right")
+        self.next_button = ui.button(actions, "Older ›", lambda: self.turn(1), small=True)
+        self.next_button.pack(side="right", padx=(0, 12))
+        self.page_label = ui.label(actions, "", bg=BG, fg=MUTED, size=9)
+        self.page_label.pack(side="right", padx=8)
+        self.previous_button = ui.button(actions, "‹ Newer", lambda: self.turn(-1), small=True)
+        self.previous_button.pack(side="right")
         self.apply_filters()
         ui.show_dialog(self.window, root)
 
     def apply_filters(self):
-        self.shown = filter_records(self.records, date=self.date.get(),
-                                    kind=self.kind_names.get(self.kind.get(), ""),
-                                    outcome=self.outcome_names.get(self.outcome.get(), ""))
+        self.matching = filter_records(self.records, date=self.date.get(),
+                                       kind=self.kind_names.get(self.kind.get(), ""),
+                                       outcome=self.outcome_names.get(self.outcome.get(), ""))
+        self.page = 0
+        self.show_page()
+
+    def pages(self):
+        return max(1, -(-len(self.matching) // HISTORY_PAGE_SIZE))
+
+    def turn(self, step):
+        self.page = min(max(0, self.page + step), self.pages() - 1)
+        self.show_page()
+
+    def show_page(self):
+        start = self.page * HISTORY_PAGE_SIZE
+        self.shown = self.matching[start:start + HISTORY_PAGE_SIZE]
         self.list.delete(0, "end")
         for record in self.shown:
             self.list.insert("end", summary(record))
-        self.count.configure(text=f"{len(self.shown)} of {len(self.records)} attempts")
+        self.count.configure(text=f"{len(self.matching)} of {len(self.records)} attempts", fg=MUTED)
+        self.page_label.configure(text=f"Page {self.page + 1} of {self.pages()}")
+        self.previous_button.configure(state="normal" if self.page > 0 else "disabled")
+        self.next_button.configure(state="normal" if self.page < self.pages() - 1 else "disabled")
         _show_text(self.details, "" if self.shown else "No attempts match.")
 
     def selected(self):

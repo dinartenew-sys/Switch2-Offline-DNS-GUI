@@ -108,6 +108,43 @@ def save_setting(name: str, value: bool) -> bool:
     return _write_prefs(data)
 
 
+# Console details the user types in. The app cannot read them from the console, so
+# they are shown everywhere as declared, never as verified.
+CONSOLE_FIELDS = ("firmware", "loader")
+MAX_CONSOLE_TEXT = 64
+
+
+def validate_console_text(value) -> str:
+    """Plain, short text for a declared console detail; ValueError otherwise."""
+    text = " ".join(str(value).split())
+    if len(text) > MAX_CONSOLE_TEXT:
+        raise ValueError(f"Keep console details under {MAX_CONSOLE_TEXT} characters.")
+    if any(not character.isprintable() for character in text):
+        raise ValueError("Console details can only contain ordinary text.")
+    return text
+
+
+def load_console_details() -> dict:
+    """The declared console details, each "" when not entered or unreadable."""
+    try:
+        saved = json.loads(PREFS_FILE.read_text(encoding="utf-8"))["console"]
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        saved = {}
+    details = {}
+    for name in CONSOLE_FIELDS:
+        try:
+            details[name] = validate_console_text(saved.get(name, "")) if isinstance(saved, dict) else ""
+        except ValueError:
+            details[name] = ""
+    return details
+
+
+def save_console_details(**details) -> bool:
+    data = _read_prefs()
+    data["console"] = {name: validate_console_text(details.get(name, "")) for name in CONSOLE_FIELDS}
+    return _write_prefs(data)
+
+
 def _read_prefs() -> dict:
     try:
         if PREFS_FILE.exists():
