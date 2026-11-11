@@ -265,15 +265,7 @@ def _routes(system32, adapters, host=None, dual_network=False):
         found.update(f"IPv{family} on {names.get(interface, interface)}" for interface in interfaces)
     if dual_network:
         return _dual_network_routes(found, _adapter_name_for(adapters, host), unreadable)
-    if found:
-        detail = ", ".join(sorted(found)[:3])
-        if len(found) > 3:
-            detail += f" and {len(found) - 3} more"
-        suffix = f" Unable to read {' and '.join(unreadable)}." if unreadable else ""
-        return "warn", f"{detail}. Disconnect other networks and clear the wired gateway.{suffix}"
-    if unreadable:
-        return "unknown", f"Unable to read {' and '.join(unreadable)} default routes."
-    return "pass", "No active IPv4 or IPv6 default routes found."
+    return _direct_cable_routes(found, _adapter_name_for(adapters, host), unreadable)
 
 
 def _adapter_name_for(adapters, host):
@@ -281,13 +273,46 @@ def _adapter_name_for(adapters, host):
                  for address in adapter["addresses"] if address["ip"] == host), None)
 
 
+def _families(entries):
+    return " and ".join(sorted({entry.partition(" on ")[0] for entry in entries}))
+
+
+def _ipv6_note(entries):
+    # Apply sets IPv4 only, so a router's IPv6 advertisement survives it and "clear the
+    # gateway" advice cannot help; say why instead. Kept short: the setup panel is narrow.
+    if any(entry.startswith("IPv6 ") for entry in entries):
+        return " that Apply can't remove"
+    return ""
+
+
+def _direct_cable_routes(found, switch_adapter, unreadable):
+    """Direct-cable mode: no adapter should have a default route, least of all the Switch's own."""
+    suffix = f" Unable to read {' and '.join(unreadable)}." if unreadable else ""
+    on_switch = sorted(entry for entry in found if switch_adapter and entry.endswith(f" on {switch_adapter}"))
+    others = sorted(found - set(on_switch))
+    if on_switch:
+        also = f" Also: {', '.join(others[:3])}." if others else ""
+        return "warn", (f"A router on the Switch's cable gives {switch_adapter} an {_families(on_switch)} "
+                        f"internet route{_ipv6_note(on_switch)}. Connect the dock straight to this PC, "
+                        f"or unplug that router's internet.{also}{suffix}")
+    if others:
+        detail = ", ".join(others[:3])
+        if len(others) > 3:
+            detail += f" and {len(others) - 3} more"
+        return "warn", f"{detail}. Disconnect other networks and clear the wired gateway.{suffix}"
+    if unreadable:
+        return "unknown", f"Unable to read {' and '.join(unreadable)} default routes."
+    return "pass", "No active IPv4 or IPv6 default routes found."
+
+
 def _dual_network_routes(found, offline_name, unreadable):
     """Dual-network mode: the internet route belongs on another adapter, never on the offline one."""
     suffix = f" Unable to read {' and '.join(unreadable)}." if unreadable else ""
     on_offline = sorted(entry for entry in found if offline_name and entry.endswith(f" on {offline_name}"))
     if on_offline:
-        return "fail", (f"The offline adapter {offline_name} has a default route ({', '.join(on_offline)}). "
-                        f"Remove its gateway so the Switch 2 cannot reach the internet.{suffix}")
+        return "fail", (f"The offline adapter {offline_name} has a default route ({_families(on_offline)})"
+                        f"{_ipv6_note(on_offline)}, so its access point may reach the internet. Use one "
+                        f"with nothing in its internet port.{suffix}")
     if found:
         carriers = sorted({entry.partition(" on ")[2] for entry in found})
         return "pass", f"Internet stays on {', '.join(carriers[:3])}; the offline adapter has no default route.{suffix}"

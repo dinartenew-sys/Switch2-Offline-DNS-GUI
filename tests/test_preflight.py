@@ -8,7 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from switch2_preflight import _dual_network_routes, _ethernet, _firewall, _isolation  # noqa: E402
+from switch2_preflight import (  # noqa: E402
+    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _isolation,
+)
 
 HOST, SWITCH = "192.168.77.1", "192.168.77.2"
 
@@ -43,6 +45,30 @@ def rule(name, port, protocol, interface=("Any",)):
 RULES = [rule("Switch2OfflineDnsGui-53Udp", "53", "UDP"), rule("Switch2OfflineDnsGui-80Tcp", "80", "TCP")]
 SCOPED = [rule("Switch2OfflineDnsGui-53Udp", "53", "UDP", ("USB Ethernet",)),
           rule("Switch2OfflineDnsGui-80Tcp", "80", "TCP", ("USB Ethernet",))]
+
+
+class DirectCableRouteTests(unittest.TestCase):
+    def test_ipv6_route_on_the_switch_adapter_explains_the_router_and_the_fix(self):
+        state, detail = _direct_cable_routes({"IPv6 on Ethernet"}, "Ethernet", [])
+        self.assertEqual(state, "warn")
+        self.assertIn("A router on the Switch's cable gives Ethernet an IPv6 internet route", detail)
+        self.assertIn("Apply can't remove", detail)
+        self.assertIn("Connect the dock straight to this PC", detail)
+        self.assertNotIn("clear the wired gateway", detail)
+
+    def test_other_routes_are_listed_after_the_switch_adapter(self):
+        state, detail = _direct_cable_routes({"IPv6 on Ethernet", "IPv4 on WiFi"}, "Ethernet", [])
+        self.assertEqual(state, "warn")
+        self.assertIn("Also: IPv4 on WiFi.", detail)
+
+    def test_routes_only_on_other_adapters_keep_the_disconnect_advice(self):
+        state, detail = _direct_cable_routes({"IPv4 on WiFi"}, "Ethernet", [])
+        self.assertEqual(state, "warn")
+        self.assertIn("Disconnect other networks", detail)
+
+    def test_no_routes_passes_and_unreadable_is_unknown(self):
+        self.assertEqual(_direct_cable_routes(set(), "Ethernet", [])[0], "pass")
+        self.assertEqual(_direct_cable_routes(set(), "Ethernet", ["IPv6"])[0], "unknown")
 
 
 class DualNetworkRouteTests(unittest.TestCase):

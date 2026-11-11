@@ -409,14 +409,20 @@ class SwitchGui:
         self.log(f"Injector: preparing {Path(path).name} for {host}:{port}.")
 
         def task():
+            sending = False
             try:
                 self.verify_injector_isolation(host)
                 if self.inject_cancel.is_set():
                     raise InjectionCancelled("Operation cancelled.")
+                sending = True
                 return True, send_js(host, port, path, payload_bytes=payload,
                                      cancelled=self.inject_cancel)
             except (OSError, RuntimeError, InjectionCancelled, ValueError) as exc:
-                return False, str(exc)
+                # Before the send starts, nothing can have reached the console.
+                if not sending:
+                    return False, f"{exc} Nothing was sent."
+                return False, (f"{exc} If the connection dropped after sending, the payload may "
+                               "still have run on the console.")
 
         self.work("inject_send", task)
 
@@ -429,8 +435,7 @@ class SwitchGui:
             return
         if not success:
             self.inject_status.configure(text="SEND FAILED", fg=RED)
-            self.log(f"Injector: {detail} If a connection dropped after sending, "
-                     "execution may still have occurred on the console.")
+            self.log(f"Injector: {detail}")
             return
         self.inject_status.configure(text="SENT / RESPONSE TIMEOUT" if detail.timed_out else "SENT",
                                      fg=AMBER if detail.timed_out else ACCENT)
