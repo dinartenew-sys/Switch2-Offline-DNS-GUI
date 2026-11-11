@@ -57,14 +57,20 @@ Key tech stack:
 
 ## Known Issues & Workarounds
 
-### IPv4 conflicts
-When restoring to DHCP, if the adapter has leftover manual IPv4 addresses, the restore fails with exit code 36. **Solution**: Auto-detect and auto-fix by running cleanup (remove manual IPs, force DHCP renewal) then retry restore. This is handled in `run_lan()` in `switch2_lan.py`.
+### IPv4 conflicts on Restore
+Exit 36 means any restore failure, so it must never trigger a cleanup. Only exit 44 (automatic IPv4 back on, but the toolkit's own profile address left behind) is recovered automatically: `run_lan()` runs `cleanup`, which needs a verified backup and removes only that profile address (exit 45 if anything else is there), then retries Restore once. After a confirmed Restore, the helper always renews a DHCP adapter, and `flush_dns_cache()` clears the PC-wide DNS cache as a separate best-effort step. Never broaden cleanup to other addresses or force DHCP.
 
 ### Admin elevation hanging
 If the app doesn't run with admin privileges from startup, Windows UAC prompts can hang the GUI. **Solution**: Add admin check at startup using `ctypes.windll.shell32.IsUserAnAdmin()` and request elevation early. Never try to request elevation for individual operations mid-session.
 
 ### Firewall rules
-The firewall rule added by "Add firewall rules" is locked to UDP 53 / TCP 80. If listener ports are changed in Advanced Settings, the firewall rule won't update. **Solution**: Document this clearly in the UI warning.
+"Add firewall rules" opens the listener ports set in Advanced settings (`-DnsPort`/`-HttpPort`); the rule names stay fixed so Remove always finds them. Ports, the network mode and Strict offline mode cannot change while rules are installed or the server runs.
+
+### Offline checks (fail closed)
+`required_checks_problem()` in the main window is the single rule: Ethernet, Default routes and Isolation must each read "pass" from a fresh read; unknown, warn or a missing row refuses. The injector always applies it and then `check_target_route()` (the real Windows route to the console) and binds/pins the socket to the offline adapter. Strict offline mode applies it to Start server and to the watchdog in both modes. DNS refusals are not isolation evidence; never word them as if they were.
+
+### Tests that touch Windows
+Never let a test change real networking or write to the real app-data folder: GUI tests patch `LOCALAPPDATA`, the prefs file and every Windows read. PowerShell helper logic is tested through `tests/support.py:run_ps_functions`, which extracts named functions from a `.ps1` with the PowerShell parser and runs them against fakes. Demo mode (`--demo`) and `--smoke-test` run without elevation, so they are the safe way to launch the app or the built exe from an agent shell.
 
 ## Workflow Preferences
 
@@ -79,7 +85,7 @@ The firewall rule added by "Add firewall rules" is locked to UDP 53 / TCP 80. If
 - Keep commits focused; don't batch unrelated fixes
 
 ### Building
-- Build with `build_exe.bat`. It runs the unit tests, then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon and README bundled. Don't run PyInstaller by hand; a manual run omits those files.
+- Build with `build_exe.bat`. It runs the lints and unit tests, writes the resource manifest (`switch2_resources.py`), then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon, README and manifest bundled, then smoke-tests the new exe (`--smoke-test`, checked by `tools/check_smoke.py`). Don't run PyInstaller by hand; a manual run omits those files. Tool versions are pinned in `requirements-build.txt`; CI runs the same `build_exe.bat` in one job.
 - Output is `dist\Switch2_Offline_DNS_GUI.exe`. Close the running app before rebuilding, or the exe is locked.
 - Don't commit `.spec`, `build/`, or `dist/`; they're gitignored.
 
@@ -98,4 +104,4 @@ The firewall rule added by "Add firewall rules" is locked to UDP 53 / TCP 80. If
 
 ---
 
-**Last updated**: 2026-11-09
+**Last updated**: 2026-11-11

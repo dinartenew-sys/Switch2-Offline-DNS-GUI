@@ -1,0 +1,73 @@
+ISOLATED-LAB VALIDATION FOR AN OFFLINE SWITCH 2 SETUP
+===================================================
+
+The toolkit's checks read Windows' own settings. They cannot see a router's
+internet (WAN) cable, a console's cached addresses, or a path that never
+touches this PC. Before relying on a setup, test it with a device you control,
+not the console, and only on your own network. Nothing below contacts
+Nintendo services or sends a payload.
+
+What you need
+-------------
+- The exact cable/access point/router arrangement you will use with the
+  console, with the toolkit's LAN profile applied and the server running.
+- A test device (a laptop or phone) that you can configure exactly like the
+  console: the Switch's address (192.168.77.2 by default, or your custom
+  profile), subnet mask, gateway and DNS set to the PC's profile address.
+- On the PC, Wireshark or pktmon (built into Windows) to watch the PC's
+  offline adapter. Optional: the router's own traffic or client page.
+
+1. Plain DNS goes only to the PC
+--------------------------------
+On the test device, look up a harmless name such as example.com using its
+default resolver. Expected: the PC's Activity log shows the query from the
+test device's address and "none answered by this responder"; the device gets
+no answer. If the device gets an answer, its DNS is going elsewhere.
+
+2. Alternative DNS servers are unreachable
+------------------------------------------
+On the test device, query a public resolver directly by address, for example
+"nslookup example.com 1.1.1.1" and "nslookup example.com 8.8.8.8". Also try
+DNS over HTTPS in a browser if the device supports it.
+Expected: every query times out. An answer means the network has a path to
+the internet that the toolkit's DNS responder never sees.
+
+3. Direct-IP (cached-address) traffic goes nowhere
+--------------------------------------------------
+From the test device, try to open a connection to a public address you know
+directly, for example "curl -m 5 http://1.1.1.1" or "ping 1.1.1.1".
+Expected: it fails. This is what a console with a cached address would try;
+DNS refusal alone does not stop it.
+
+4. No IPv6 path exists
+----------------------
+On the test device, check whether it received an IPv6 address other than
+fe80:: (link-local). Then try "ping -6 2606:4700:4700::1111" or
+"curl -6 -m 5 http://[2606:4700:4700::1111]".
+Expected: no global IPv6 address and every attempt fails. A global IPv6
+address or a reply means a router is advertising IPv6 internet on the
+console's network. The toolkit cannot remove that: unplug the router's WAN,
+or use a direct cable. The Default routes check also warns about this when
+the PC's own adapter receives the same advertisement.
+
+5. Nothing leaves through the PC
+--------------------------------
+While steps 1-4 run, watch the PC's internet adapter (Wi-Fi, in dual-network
+mode) with Wireshark or pktmon. Expected: nothing from the test device's
+address appears there. Confirm Isolation shows OK (forwarding, sharing and
+bridging off) and, if you use it, that Strict offline mode is on.
+
+6. Repeat after any change
+--------------------------
+Repeat the steps after changing the router, the access point, Windows
+updates, VPN software or the LAN profile. A pass applies to the arrangement
+you tested, not to every future one.
+
+What this does and does not show
+--------------------------------
+Passing these steps shows that, at the time of testing, the test device had
+no DNS, direct-IP or IPv6 path out of that network. It does not prove the
+console behaves the same way, does not guarantee that every Nintendo service
+is blocked, and does not protect a console or account from a ban. Physical
+isolation (a direct cable, or an access point with no WAN cable) remains the
+intended setup.

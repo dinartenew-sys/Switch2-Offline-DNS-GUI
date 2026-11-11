@@ -3,10 +3,31 @@ SWITCH 2 OFFLINE TOOLKIT V4.1 - INTEGRATED PAYLOAD INJECTOR
 
 This is a separate, offline source-code copy based on the user's v4.0 DNS GUI.
 It includes an in-window CivSwitch JavaScript payload sender. The original DNS,
-HTTP, firewall, LAN, diagnostics, and test functions are retained.
+HTTP, firewall, LAN, diagnostics, and test functions are retained. Everything
+here runs on the PC: none of it needs filesystem access on the console.
 
-HOW TO USE THE NEW PAYLOAD INJECTOR
-----------------------------------
+What changed in this update
+---------------------------
+- Restore is safer. An automatic recovery now runs only for the one conflict
+  it can safely fix (automatic IPv4 back on, but the toolkit's own profile
+  address left behind) and removes only that address. Any other restore
+  failure is reported as it is, with Windows' detail, and the backup stays.
+- After a confirmed Restore the app renews the adapter's DHCP lease, clears
+  the Windows DNS cache (a PC-wide, best-effort step reported separately),
+  and shows the DNS servers Windows lists for the adapter. If one website
+  still will not load while others do, restart the browser: the app never
+  resets browsers or the whole Windows network stack.
+- Strict offline mode (Advanced settings). See "Strict offline mode" below.
+- Check loader and Send JS now also confirm the actual Windows route to the
+  console and pin the connection to the offline adapter.
+- Send JS shows the SHA-256 of the exact bytes it will send, reports each
+  stage (checking, connecting, sending, waiting) and has a Cancel button.
+- Payload library, attempt history, size-limited logs with a redacting
+  export preview, a guided "Next" line, and a demo mode. See below.
+- The firewall rules now open the listener ports set in Advanced settings.
+
+HOW TO USE THE PAYLOAD INJECTOR
+-------------------------------
 1. Extract ALL files, then run Open_Switch2_GUI.bat on Windows with Python 3
    and Tkinter installed. The app requests administrator privileges to manage
    networking; the injector by itself does not require elevated permissions.
@@ -14,39 +35,104 @@ HOW TO USE THE NEW PAYLOAD INJECTOR
    Windows forwarding, Internet Connection Sharing and bridging are disabled.
    With dual-network mode, keep internet on the OTHER adapter, never on the
    Switch-facing adapter. The switch-facing adapter must have no gateway.
+   The "Next" line at the bottom of the window names the next step.
 3. Start the DNS/HTTP server if needed for your CivSwitch workflow. Launch
    CivSwitch on the console until it says it is awaiting a payload.
 4. In the CivSwitch injector row, choose Switch IP and port
-   (defaults 192.168.77.2:9026), then Browse JS and select a trusted .js file.
+   (defaults 192.168.77.2:9026), then Browse JS (or Library...) and select a
+   trusted .js file. The line under the row says why an action is
+   unavailable, or what Send JS will check first.
 5. Optional: Check loader. This only checks that the TCP port accepts a
-   connection: it DOES NOT authenticate the program on the other end. The
-   console may log 'No valid data received' from this empty connection.
-6. Select Send JS. Read the confirmation and approve the exact selected file.
-   A FRESH read-only Ethernet, default-route and isolation check must pass
-   BEFORE the file is sent. Results appear in the existing Activity log.
-7. Restore the original DNS/network settings using your existing v4.0 controls
-   when finished. The injector does not change adapter/firewall settings.
+   connection: it DOES NOT authenticate the program on the other end. NO
+   LOADER YET means nothing is listening yet; open the loader and try again.
+   The console may log 'No valid data received' from this empty connection.
+6. Select Send JS. The confirmation shows the size and SHA-256 of the exact
+   bytes that will be sent. A FRESH read-only Ethernet, default-route,
+   isolation and route-to-the-console check must pass BEFORE anything is
+   sent. Results appear in the Activity log and in History.
+7. Restore the original network settings with CIVSWITCH LAN settings when
+   finished. The injector does not change adapter/firewall settings.
+
+What a send result means
+------------------------
+- NOT SENT: nothing was written to the console (a check refused, the
+  connection failed, or you cancelled before connecting).
+- SEND INTERRUPTED: sending had started, so some or all of the payload may
+  have been delivered. It is NEVER sent again automatically; check the
+  console before deciding to send it again yourself.
+- SENT · NO REPLY: the payload was sent; no reply came back (or you stopped
+  waiting). This does not show that it failed to run.
+- SENT · REPLY: the loader replied; its lines appear in the Activity log.
+None of these confirms that the console executed the JavaScript. Cancel
+stops the operation; it cannot recall bytes already delivered.
+
+Payload library, digests and history
+------------------------------------
+- Library... keeps a list of .js files you trust with their name, version,
+  source link, author, notes, favourites and the loader/firmware versions
+  they declare. Those requirements are declarations: the app does not check
+  them on the console. The library is plain data in
+  %LOCALAPPDATA%\Switch2OfflineDnsGui\payload_library.json; nothing in it is
+  executed, and using an entry only selects the file.
+- "Fill digest from file" stores the SHA-256 of the bytes Send JS would
+  send. When an entry has a trusted digest, Send JS refuses different bytes
+  before asking. A digest identifies bytes; it does not make them safe.
+- History... lists every LAN change, full sequence, loader check and send,
+  with the checks it relied on (and when they were read), its stages, the
+  first failure kept apart from later errors, and the outcome. Filter by
+  date, action and result, and export one attempt. History is a record
+  only: nothing in it resumes an operation or sends anything again.
+
+Strict offline mode
+-------------------
+Turn it on in Advanced settings (it is saved, and off until you turn it on).
+With it on, Start server first takes a fresh reading of Ethernet, Default
+routes and Isolation (forwarding, Internet Connection Sharing and network
+bridging) and refuses unless all three pass; unknown or unreadable counts as
+not passing. While the server runs, a watchdog repeats those checks every 30
+seconds in either network mode and stops the server if any of them stops
+passing. Check loader and Send JS need the same passes in every mode.
+
+What the checks can and cannot prove
+------------------------------------
+- Refusing DNS names (the log's "none answered by this responder") is not
+  isolation. A console with a cached address, its own DNS server, or another
+  path to the internet would never ask this PC. The labels next to the names
+  describe them; they do not block anything extra.
+- Stopping the server is not an internet kill switch.
+- Windows can only report its own settings. It cannot see a router's
+  internet (WAN) cable, so a router on the Switch's network with its WAN
+  connected can still offer the console an IPv6 path the PC never sees.
+- The intended offline setup is a direct cable, or a dedicated access point
+  with its WAN unplugged. Nothing here guarantees that every Nintendo
+  service is blocked, or protects a console or account from a ban.
+- LAB_VALIDATION.txt describes how to test a setup for cached/direct-IP
+  traffic, alternative DNS and IPv6 paths before relying on it.
+
+Demo mode
+---------
+Run "Open_Switch2_GUI.bat --demo" (or the exe with --demo) to try the whole
+window without administrator rights, a console, or any change to the PC.
+Adapters, checks, LAN and firewall results are simulated and say
+"(simulated)"; the DNS/HTTP listeners use 127.0.0.1 on free high ports, and
+Send JS goes to a local test loader that only counts and hashes what it
+receives. Demo history is kept separately from real history.
 
 SAFETY AND LIMITATIONS
 ----------------------
-- Payloads are NEVER sent automatically. Sending JavaScript executes it in the
-  console-side loader; only select code you trust. A cancelled transfer cannot
-  undo a payload that already reached the console.
+- Payloads are NEVER sent automatically, and never resent. Sending JavaScript
+  executes it in the console-side loader; only select code you trust.
 - Windows checks are a useful safeguard, NOT proof of zero internet exposure.
-  A network bridge or unexpected router/hardware path may evade some checks.
   For strict isolation, physically unplug the internet/WAN path.
 - Local network checks can report UNKNOWN if Windows restricts inspection.
   The injector will not send while a required check is UNKNOWN/WARN/FAIL.
 - Default local IP/port are 192.168.77.2:9026. The console must be on the same
-  /24 subnet as the offline PC interface (192.168.77.1/24 by default).
+  subnet as the offline PC interface (192.168.77.1/24 by default).
 - A TCP-open result alone is NOT authentication of CivSwitch.
 - Reply is read up to 128 KiB, 120 log lines are shown; click Export to save
   the Activity log. A response timeout after sending does not prove failure.
-- Existing *.exe binaries from the original archive have deliberately been
-  excluded; they would be OUTDATED and would lack the injector. To build a
-  new single-file .exe, run build_exe.bat on your own Windows machine.
-- This copy has not been tested with a physical Switch 2. Python checks and
-  simulated-loader tests are provided in tests/test_injector.py.
+- To build a single-file .exe, run build_exe.bat on your own Windows machine
+  (see "Single-file .exe" near the end of this file).
 
 ORIGINAL v4.0 README (retained below)
 ====================================
@@ -237,6 +323,19 @@ you need to abort partway through.
    static address is still pending, reconnect the original link and
    retry Restore to confirm it and clear the backup.
 
+If Restore fails, the message says why and the backup stays, so Restore
+can be tried again. The app recovers by itself from one case only: when
+Windows has automatic IPv4 back on but still holds the toolkit's own
+profile address, it removes that one address and retries once. It never
+removes any other address or forces a static adapter to DHCP.
+
+After a confirmed Restore the app renews a DHCP adapter's lease and clears
+the Windows DNS cache (that cache is PC-wide; a failure to clear it is
+reported on its own and does not undo the restore). The status line then
+shows the DNS servers Windows lists for the adapter - a reading of the
+settings, not a lookup test. If one website still will not load while
+others do, restart the browser; the app does not touch browsers.
+
 After a successful Restore, the app shows Waiting for router IPv4 while
 Windows obtains an address and gateway. You can close the LAN settings
 window and watch the status at the bottom of the main window.
@@ -346,9 +445,13 @@ that take effect the next time the server starts:
   stops the real DNS/HTTP listeners from starting.
 
 The DNS and HTTP listener ports can also be changed here while the server
-is stopped, but the firewall rules added by Add firewall rules stay fixed
-to UDP 53 and TCP 80 regardless - only change the listener ports if you
-are managing your own firewall rule instead of using the GUI's.
+is stopped and no GUI firewall rules are installed. Add firewall rules
+opens the ports in use. The Switch 2 itself always uses DNS 53 and HTTP 80,
+so other ports are only for testing on this PC.
+
+The network mode (dual-network) and Strict offline mode can only change
+while the server is stopped; the network mode also waits until the GUI
+firewall rules are removed, so their scope always matches the mode.
 
 Activity log and session file
 ------------------------------
@@ -357,14 +460,23 @@ clipboard. Every session also writes its own timestamped log file under:
 
   %LOCALAPPDATA%\Switch2OfflineDnsGui\logs
 
-The app keeps the most recent 20 session files and deletes older ones
-automatically. A line near the top of the Activity log on each launch
-shows that session's file path.
+The app keeps the most recent 20 sessions, splits a session into numbered
+parts past 2 MiB, and keeps the folder under 20 MiB by deleting the oldest
+files first. A line near the top of the Activity log on each launch shows
+that session's file path. The Activity log panel keeps its newest 600
+lines and says how many earlier lines it dropped.
 
-Once the server is stopped, no GUI firewall rule is installed, and the
-Ethernet profile is no longer applied, the app shows "All clear" above
-the connection-test line at the bottom of the window - a quick way to
-confirm nothing is left running before you reconnect your usual network.
+Export opens a preview of exactly what will be saved or copied (the newest
+5,000 lines). Redaction is on by default: it hides profile folder names
+(C:\Users\<user>), e-mail addresses, credential-like text and loader
+replies. It is best effort, so read the preview before sharing. Copy
+diagnostics applies the same redaction.
+
+Once the server is stopped, no GUI firewall rule is installed, and Windows
+confirms that the Ethernet profile is no longer applied and no backup is
+waiting, the app shows "All clear" above the Next line at the bottom of
+the window. If Windows cannot be read, it says it could not verify the
+Ethernet settings instead of reassuring you.
 
 Copy diagnostics
 ----------------
@@ -396,11 +508,15 @@ Single-file .exe (no Python needed)
 ------------------------------------
 build_exe.bat first checks the code - ruff for the Python files,
 PSScriptAnalyzer for the PowerShell helpers, then the tests below - and
-only then builds dist\Switch2_Offline_DNS_GUI.exe with PyInstaller.
-Install the tools once with:
+only then builds dist\Switch2_Offline_DNS_GUI.exe with PyInstaller. It
+bundles a SHA-256 manifest of the helpers, README and icon (the app warns
+at start-up if one is missing or changed), then runs the new exe with
+--smoke-test to check that it starts, finds its files and closes, without
+elevation or any network change. Close the app before building. Install
+the tested tool versions once with:
 
-  python -m pip install pyinstaller ruff
-  Install-Module PSScriptAnalyzer -Scope CurrentUser   (in PowerShell)
+  python -m pip install -r requirements-build.txt
+  Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser   (in PowerShell)
 
 Copy that one file to any Windows PC and double-click it - the PowerShell
 helpers are bundled inside.
