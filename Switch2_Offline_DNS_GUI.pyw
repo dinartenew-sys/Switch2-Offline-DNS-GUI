@@ -33,6 +33,7 @@ from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
 from switch2_preflight import check_ethernet, check_isolation, read_lan_ipv4, run_preflight
 from switch2_self_test import run_checks
+from switch2_servers import describe
 from switch2_link import start_link_watch
 from switch2_log_utils import LogExporter, LogBuffer
 
@@ -860,8 +861,10 @@ class SwitchGui:
         for entry in entries:
             qtype_name = DNS_QTYPE_NAMES.get(entry["qtype"], f"type {entry['qtype']}")
             plural = "" if entry["count"] == 1 else "s"
+            label = describe(entry["hostname"])
+            suffix = f" - {label}" if label else ""
             self.log(f"  {entry['hostname']} ({qtype_name}) - {entry['count']} request{plural}, "
-                     f"last {entry['last_seen']}")
+                     f"last {entry['last_seen']}{suffix}")
         self.blocked_dns = {}
 
     def start(self):

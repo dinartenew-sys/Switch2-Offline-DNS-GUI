@@ -12,6 +12,8 @@ import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from switch2_servers import describe
+
 SWITCH2_HOST = 'ctest.p01.ctest.srv.nintendo.net'
 SWITCH1_HOST = 'ctest.cdn.nintendo.net'
 
@@ -92,7 +94,9 @@ class DNSHandler(socketserver.BaseRequestHandler):
         key = (name, qtype)
         if key not in self.server.seen_unanswered:
             self.server.seen_unanswered.add(key)
-            self.server.log(f'DNS  {self.client_address[0]}: {name} (type {qtype}) -> {outcome}')
+            label = describe(name) if outcome == 'BLOCKED' else None
+            suffix = f' ({label})' if label else ''
+            self.server.log(f'DNS  {self.client_address[0]}: {name} (type {qtype}) -> {outcome}{suffix}')
         if self.server.on_blocked is not None:
             self.server.on_blocked(name, qtype, self.client_address[0], outcome)
 
