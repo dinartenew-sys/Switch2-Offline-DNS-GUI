@@ -425,6 +425,59 @@ function Write-Detail($Message) {
     [Console]::Error.WriteLine($text)
 }
 
+function Test-UsableRouterIPv4([Net.IPAddress]$Address) {
+    if ($null -eq $Address -or $Address.AddressFamily -ne 'InterNetwork') { return $false }
+    $bytes = $Address.GetAddressBytes()
+    return $bytes[0] -gt 0 -and $bytes[0] -lt 224 -and $bytes[0] -ne 127 -and
+        -not ($bytes[0] -eq 169 -and $bytes[1] -eq 254)
+}
+
+function Test-RouterReady($Properties) {
+    # A usable (non-169.254) address and a router gateway; says nothing about DNS.
+    $address = @($Properties.UnicastAddresses | Where-Object {
+        [string]$_.DuplicateAddressDetectionState -eq 'Preferred' -and (Test-UsableRouterIPv4 $_.Address)
+    })
+    $gateway = @($Properties.GatewayAddresses | Where-Object { Test-UsableRouterIPv4 $_.Address })
+    return [bool]($address.Count -and $gateway.Count)
+}
+
+function Invoke-AdapterIpconfig([string]$Verb, [string]$Name) {
+    # Always names the adapter: a bare ipconfig /release or /renew would act on every adapter,
+    # including the internet one in dual-network mode.
+    $process = [Diagnostics.Process]::new()
+    try {
+        $process.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) 'ipconfig.exe'
+        $process.StartInfo.Arguments = '/{0} "{1}"' -f $Verb, $Name
+        $process.StartInfo.UseShellExecute = $false
+        $process.StartInfo.CreateNoWindow = $true
+        $process.StartInfo.RedirectStandardOutput = $true
+        $process.StartInfo.RedirectStandardError = $true
+        if (-not $process.Start()) { throw "Windows could not start the IPv4 $Verb request." }
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(20000)) {
+            try { $process.Kill(); $null = $process.WaitForExit(1000) } catch {}
+            Write-Detail "Windows did not finish the Ethernet IPv4 $Verb within 20 seconds."
+            return 52
+        }
+        if ($process.ExitCode -ne 0) {
+            if ([Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 500)) {
+                $output = if ($stderr.Result.Trim()) { $stderr.Result } else { $stdout.Result }
+                $detail = $output -split '\r?\n' |
+                    Where-Object { $_.Trim() } | Select-Object -Last 1
+                if ($detail) { Write-Detail $detail.Trim() }
+            }
+            return 51
+        }
+        return 0
+    }
+    catch {
+        Write-Detail $_
+        return 51
+    }
+    finally { $process.Dispose() }
+}
+
 function Invoke-AdapterRenew($Adapter) {
     # Always renews when asked: an address and a gateway alone do not show that the
     # router's DNS works, so they are no reason to skip a requested recovery renewal.
@@ -451,38 +504,32 @@ function Invoke-AdapterRenew($Adapter) {
         return 50
     }
 
-    $process = [Diagnostics.Process]::new()
-    try {
-        $process.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) 'ipconfig.exe'
-        $process.StartInfo.Arguments = '/renew "{0}"' -f $name
-        $process.StartInfo.UseShellExecute = $false
-        $process.StartInfo.CreateNoWindow = $true
-        $process.StartInfo.RedirectStandardOutput = $true
-        $process.StartInfo.RedirectStandardError = $true
-        if (-not $process.Start()) { throw 'Windows could not start the IPv4 renewal request.' }
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(20000)) {
-            try { $process.Kill(); $null = $process.WaitForExit(1000) } catch {}
-            Write-Detail 'Windows did not finish renewing Ethernet IPv4 within 20 seconds.'
-            return 52
-        }
-        if ($process.ExitCode -ne 0) {
-            if ([Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 500)) {
-                $output = if ($stderr.Result.Trim()) { $stderr.Result } else { $stdout.Result }
-                $detail = $output -split '\r?\n' |
-                    Where-Object { $_.Trim() } | Select-Object -Last 1
-                if ($detail) { Write-Detail $detail.Trim() }
-            }
-            return 51
-        }
+    $result = Invoke-AdapterIpconfig 'renew' $name
+    if ($result -eq 52) { return 52 }
+    $ready = $false
+    try { $ready = Test-RouterReady (Get-SelectedIpSnapshot $index).Properties } catch { $ready = $false }
+    if ($ready) {
+        Write-Detail 'Windows reports a router address and gateway for this adapter.'
         return 0
     }
-    catch {
-        Write-Detail $_
+    # Fallback, once and for this adapter only: a lease that renewal could not refresh
+    # is dropped and requested again. Nothing else on the PC is touched.
+    Write-Detail 'Renewal left this adapter without a router address. Releasing and renewing this adapter once.'
+    if ((Invoke-AdapterIpconfig 'release' $name) -ne 0) {
+        Write-Detail 'Windows could not release this adapter''s address; the restored settings are unchanged.'
         return 51
     }
-    finally { $process.Dispose() }
+    return (Invoke-AdapterIpconfig 'renew' $name)
+}
+
+function Format-Configuration($Config) {
+    $address = if ($Config.Mode -eq 'dhcp') { 'automatic IPv4' }
+        elseif ($Config.Address) { "static $($Config.Address)/$(Get-PrefixLength $Config.Mask)" }
+        else { 'static, no address' }
+    $gateway = if ($Config.Gateway) { ", gateway $($Config.Gateway)" } else { '' }
+    $dns = if (@($Config.Dns).Count) { 'manual DNS ' + (@($Config.Dns) -join ', ') }
+        elseif ($Config.Mode -eq 'dhcp') { 'automatic DNS' } else { 'no DNS servers' }
+    return "$address$gateway, $dns"
 }
 
 function Invoke-LanAction {
@@ -540,13 +587,10 @@ function Invoke-LanAction {
         }
         if ($Action -eq 'restore') {
             if ($null -eq $previous) { return 32 }
-            $dnsText = if (@($saved.Dns).Count) { 'manual DNS ' + (@($saved.Dns) -join ', ') }
-                elseif ($saved.Mode -eq 'dhcp') { 'automatic DNS' } else { 'no DNS servers' }
-            $savedText = if ($saved.Mode -eq 'dhcp') { 'automatic IPv4' }
-                else { "static $($saved.Address)/$(Get-PrefixLength $saved.Mask)" }
-            Write-Detail "Saved settings: $savedText, $dnsText."
+            Write-Detail "Saved settings: $(Format-Configuration $saved)."
             try {
                 $current = Read-Configuration $index -AllowEmptyStatic
+                Write-Detail "Before restore: $(Format-Configuration $current)."
                 Assert-SupportedLiveSettings $adapter $current
                 if ($saved.Mode -eq 'static' -and (Test-AddressInUse $saved.Address $index)) {
                     throw 'The original IPv4 address is currently assigned to another adapter.'
@@ -563,7 +607,8 @@ function Invoke-LanAction {
                 if ($recoverable) { return 44 }
                 return 36
             }
-            Write-Detail 'Windows reports the saved settings.'
+            try { Write-Detail "After restore: $(Format-Configuration (Read-Configuration $index))." }
+            catch { Write-Detail 'Windows reports the saved settings.' }
             try { $key.DeleteValue($id) } catch { Write-Detail $_; return 39 }
             if ($saved.Mode -eq 'dhcp') { return (Invoke-AdapterRenew $adapter) }
             return 0

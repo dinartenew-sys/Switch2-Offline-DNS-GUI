@@ -239,6 +239,120 @@ class LanHelperRecoveryTests(unittest.TestCase):
         self.assertEqual(self.conflict(True, [("192.168.77.1", 16)]), "False")
 
 
+def ps_config(mode, address="", mask="", gateway="", dns=()):
+    servers = ", ".join(f"'{server}'" for server in dns)
+    return (f"[pscustomobject]@{{ Mode = '{mode}'; Address = '{address}'; Mask = '{mask}'; Gateway = '{gateway}'; "
+            f"GatewayMetric = '0'; Dns = @({servers}); Register = 'primary' }}")
+
+
+PROFILE = ps_config("static", "192.168.77.1", "255.255.255.0")
+
+
+@unittest.skipUnless(WINDOWS, "PowerShell is Windows-only")
+class RestoreConfigurationTests(unittest.TestCase):
+    """Set-Configuration from switch2_lan.ps1 restoring each saved kind, with Windows faked."""
+
+    SCRIPT = Path(__file__).resolve().parent.parent / "switch2_lan.ps1"
+    FUNCTIONS = ["Set-Configuration", "Set-AddressConfiguration", "Test-SameConfiguration",
+                 "Get-PrefixLength", "Test-IPv4", "Read-ExistingItems"]
+    FAKES = (
+        "$targetIp = '192.168.77.1'; $targetMask = '255.255.255.0'\n"
+        "$global:calls = [Collections.Generic.List[string]]::new()\n"
+        "function Invoke-AdapterNetsh($Index, $Arguments) { $global:calls.Add('netsh ' + ($Arguments -join ' ')) }\n"
+        "function Assert-SelectedAdapterIndex($Index) {}\n"
+        "function Get-NetIPAddress { [CmdletBinding()] param($AddressFamily, $PolicyStore)\n"
+        "    [pscustomobject]@{ InterfaceIndex = 7; IPAddress = '192.168.77.1' } }\n"
+        "function Remove-NetIPAddress { [CmdletBinding(SupportsShouldProcess)] param($InterfaceIndex, "
+        "$AddressFamily, $IPAddress, $PolicyStore) $global:calls.Add(\"remove $IPAddress $PolicyStore\") }\n"
+        "function Set-NetIPInterface { [CmdletBinding(SupportsShouldProcess)] param($InterfaceIndex, "
+        "$AddressFamily, $Dhcp) $global:calls.Add(\"dhcp $Dhcp\") }\n"
+        "function New-NetIPAddress { [CmdletBinding(SupportsShouldProcess)] param($InterfaceIndex, "
+        "$AddressFamily, $IPAddress, $PrefixLength) $global:calls.Add(\"new $IPAddress\") }\n"
+    )
+
+    def restore(self, saved):
+        body = self.FAKES + f"Set-Configuration ({saved}) 7 ({PROFILE})\n$global:calls -join '|'"
+        return run_ps_functions(self.SCRIPT, self.FUNCTIONS, body).split("|")
+
+    def test_dhcp_with_automatic_dns_goes_back_to_the_router_dns(self):
+        calls = self.restore(ps_config("dhcp"))
+        self.assertEqual(calls, ["remove 192.168.77.1 PersistentStore", "remove 192.168.77.1 ActiveStore",
+                                 "dhcp Enabled", "netsh set dnsservers source=dhcp register=primary validate=no"])
+
+    def test_dhcp_with_custom_dns_keeps_the_exact_servers_in_order(self):
+        calls = self.restore(ps_config("dhcp", dns=("1.1.1.1", "9.9.9.9")))
+        self.assertIn("dhcp Enabled", calls)
+        self.assertEqual(calls[-2:], [
+            "netsh set dnsservers source=static address=1.1.1.1 register=primary validate=no",
+            "netsh add dnsservers address=9.9.9.9 index=2 validate=no"])
+        self.assertFalse(any("dnsservers source=dhcp" in call for call in calls))
+
+    def test_saved_static_addressing_is_restored_and_never_switched_to_dhcp(self):
+        calls = self.restore(ps_config("static", "192.168.0.50", "255.255.255.0", "192.168.0.1", ("192.168.0.1",)))
+        self.assertEqual(calls[0], "netsh set address source=static address=192.168.0.50 mask=255.255.255.0 "
+                                   "gateway=192.168.0.1 store=persistent gwmetric=0")
+        self.assertIn("netsh set dnsservers source=static address=192.168.0.1 register=primary validate=no", calls)
+        self.assertFalse(any(call.startswith("dhcp") or "source=dhcp" in call for call in calls))
+
+
+@unittest.skipUnless(WINDOWS, "PowerShell is Windows-only")
+class RenewFallbackTests(unittest.TestCase):
+    """Invoke-AdapterRenew: always renews, and releases then renews this adapter once if needed."""
+
+    SCRIPT = Path(__file__).resolve().parent.parent / "switch2_lan.ps1"
+
+    def renew(self, codes, ready_after, link="Up"):
+        returns = ", ".join(str(code) for code in codes)
+        body = (
+            "$global:verbs = [Collections.Generic.List[string]]::new()\n"
+            f"$global:codes = [Collections.Generic.Queue[int]]::new([int[]]@({returns}))\n"
+            "$global:snapshots = 0\n"
+            f"$global:readyAfter = ${str(ready_after).lower()}\n"
+            "function Write-Detail($Message) {}\n"
+            "function Get-SelectedAdapter { [pscustomobject]@{ InterfaceIndex = 7; Name = 'Ethernet' } }\n"
+            "function New-Properties([bool]$Ready) {\n"
+            "    $address = if ($Ready) { '192.168.0.10' } else { '169.254.3.4' }\n"
+            "    $properties = [pscustomobject]@{\n"
+            "        UnicastAddresses = @([pscustomobject]@{ DuplicateAddressDetectionState = 'Preferred';"
+            " Address = [Net.IPAddress]::Parse($address) })\n"
+            "        GatewayAddresses = @(if ($Ready) { [pscustomobject]@{ Address = [Net.IPAddress]::Parse('192.168.0.1') } })\n"
+            "    }\n"
+            "    $properties | Add-Member ScriptMethod GetIPv4Properties { [pscustomobject]@{ IsDhcpEnabled = $true } }\n"
+            "    $properties\n"
+            "}\n"
+            "function Get-SelectedIpSnapshot($Index) { $global:snapshots++\n"
+            f"    [pscustomobject]@{{ OperationalStatus = '{link}'; Properties = "
+            "(New-Properties ($global:snapshots -gt 1 -and $global:readyAfter)) } }\n"
+            "function Invoke-AdapterIpconfig([string]$Verb, [string]$Name) { $global:verbs.Add(\"$Verb $Name\"); "
+            "$global:codes.Dequeue() }\n"
+            "$result = Invoke-AdapterRenew ([pscustomobject]@{ InterfaceIndex = 7; Name = 'Ethernet' })\n"
+            "\"$result;\" + ($global:verbs -join ',')"
+        )
+        result, verbs = run_ps_functions(
+            self.SCRIPT, ["Invoke-AdapterRenew", "Test-RouterReady", "Test-UsableRouterIPv4"], body).split(";")
+        return int(result), [verb for verb in verbs.split(",") if verb]
+
+    def test_a_working_renewal_is_not_followed_by_a_release(self):
+        self.assertEqual(self.renew([0], ready_after=True), (0, ["renew Ethernet"]))
+
+    def test_no_router_address_after_renewal_releases_and_renews_this_adapter_once(self):
+        self.assertEqual(self.renew([0, 0, 0], ready_after=False),
+                         (0, ["renew Ethernet", "release Ethernet", "renew Ethernet"]))
+
+    def test_a_failed_renewal_also_gets_the_one_fallback(self):
+        self.assertEqual(self.renew([51, 0, 51], ready_after=False),
+                         (51, ["renew Ethernet", "release Ethernet", "renew Ethernet"]))
+
+    def test_a_renewal_timeout_stops_without_a_release(self):
+        self.assertEqual(self.renew([52], ready_after=False), (52, ["renew Ethernet"]))
+
+    def test_a_failed_release_stops_there(self):
+        self.assertEqual(self.renew([0, 51], ready_after=False), (51, ["renew Ethernet", "release Ethernet"]))
+
+    def test_an_unplugged_router_cable_renews_nothing(self):
+        self.assertEqual(self.renew([], ready_after=False, link="Down"), (50, []))
+
+
 @unittest.skipUnless(WINDOWS, "PowerShell is Windows-only")
 class AdapterHelperGuidTests(unittest.TestCase):
     """Test-SameAdapterId from switch2_adapter.ps1 (finding 6)."""
