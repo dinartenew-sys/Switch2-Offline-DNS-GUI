@@ -52,7 +52,7 @@ from switch2_servers import describe
 from switch2_link import start_link_watch
 from switch2_log_utils import SessionLog, bounded_lines, redact
 from switch2_injector import (
-    OUTCOMES, InjectionCancelled, TransferInterrupted, check_loader, load_js, send_js, validate_target,
+    OUTCOMES, InjectionCancelled, TransferInterrupted, check_loader, read_js, send_js, validate_target,
 )
 from switch2_history import Attempt, append_record
 from switch2_payloads import find as find_payload, identify, load_library
@@ -618,8 +618,8 @@ class SwitchGui:
             self.log("Injector: select a .js payload first.")
             return
         try:
-            payload = load_js(path)
-            identity = identify(path, payload)
+            raw, payload = read_js(path)
+            identity = identify(path, payload, raw=raw)
         except (OSError, ValueError) as exc:
             self.inject_status.configure(text="INVALID JS FILE", fg=RED)
             self.log(f"Injector: {exc}")

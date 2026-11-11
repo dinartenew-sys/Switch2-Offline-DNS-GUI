@@ -82,6 +82,14 @@ class InjectorTests(unittest.TestCase):
             p.write_bytes(b"\xef\xbb\xbf" + 'log("hey €");'.encode("utf-8"))
             self.assertEqual(load_js(p), 'log("hey €");'.encode("utf-8"))
 
+    def test_read_js_returns_the_file_bytes_with_the_bytes_to_send(self):
+        from switch2_injector import read_js
+
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder, "test.js")
+            p.write_bytes(b"\xef\xbb\xbflog(1)")
+            self.assertEqual(read_js(p), (b"\xef\xbb\xbflog(1)", b"log(1)"))
+
     def test_rejects_empty_wrong_extension_and_invalid_encoding(self):
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder, "test.txt")

@@ -81,6 +81,11 @@ def validate_target(host, port):
 
 def load_js(path, max_bytes=MAX_PAYLOAD_BYTES):
     """Read local UTF-8 JS; do not evaluate or execute it on the PC."""
+    return read_js(path, max_bytes)[1]
+
+
+def read_js(path, max_bytes=MAX_PAYLOAD_BYTES):
+    """(file bytes, bytes to send) from one bounded read of a local UTF-8 JS file."""
     source = Path(path)
     if source.suffix.lower() != ".js":
         raise ValueError("Choose a JavaScript payload (.js).")
@@ -103,7 +108,7 @@ def load_js(path, max_bytes=MAX_PAYLOAD_BYTES):
     data = code.encode("utf-8")
     if len(data) > max_bytes:
         raise ValueError(f"Payload exceeds the {max_bytes // (1024 * 1024)} MiB limit.")
-    return data
+    return raw, data
 
 
 def connect(host, port, *, timeout, source=None, interface_index=None):
