@@ -40,7 +40,6 @@ class Theme:
     def __init__(self):
         self.mode = "dark"
         self.load_preference()
-        self.listeners = []
 
     def load_preference(self):
         """Load user theme preference from file."""
@@ -68,33 +67,11 @@ class Theme:
         """Toggle between dark and light mode."""
         self.mode = "light" if self.mode == "dark" else "dark"
         self.save_preference()
-        self.notify_listeners()
-
-    def add_listener(self, callback):
-        """Register callback for theme changes."""
-        self.listeners.append(callback)
-
-    def notify_listeners(self):
-        """Notify all listeners of theme change."""
-        for callback in self.listeners:
-            callback()
 
     def get(self, key, default="#000000"):
         """Get color for current theme."""
         colors = COLORS_DARK if self.mode == "dark" else COLORS_LIGHT
         return colors.get(key, default)
-
-    def get_bg(self):
-        return self.get("bg")
-
-    def get_panel(self):
-        return self.get("panel")
-
-    def get_text(self):
-        return self.get("text")
-
-    def get_accent(self):
-        return self.get("accent")
 
 
 # Global theme instance
@@ -107,19 +84,6 @@ def get_theme() -> Theme:
 def get_color(key: str, default: str = "#000000") -> str:
     """Get color from current theme."""
     return _theme.get(key, default)
-
-# Status color shortcuts
-def color_success():
-    return get_color("success")
-
-def color_warning():
-    return get_color("warning")
-
-def color_error():
-    return get_color("error")
-
-def color_info():
-    return get_color("info")
 
 # Backward compatibility - map old names to new theme
 BG = get_color("bg")

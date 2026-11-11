@@ -35,7 +35,7 @@ from switch2_preflight import check_ethernet, check_isolation, read_lan_ipv4, ru
 from switch2_self_test import run_checks
 from switch2_servers import describe
 from switch2_link import start_link_watch
-from switch2_log_utils import LogExporter, LogBuffer
+from switch2_log_utils import save_log_text
 
 
 PC_IP = "192.168.77.1"
@@ -141,7 +141,6 @@ class SwitchGui:
         self.blocked_dns = {}
         self.wired_test_times = {}
         self.log_line_count = 0
-        self.log_buffer = LogBuffer(max_lines=1000)
 
         self.log_path, self.log_file = self._open_session_log()
 
@@ -498,8 +497,6 @@ class SwitchGui:
             ) else next((name for prefix, name in LINK_LINE_TAGS if line.startswith(prefix)), ())
             view.insert("end", f"{line}\n", tag)
             self.log_line_count += 1
-            # Add to log buffer for export
-            self.log_buffer.add(f"{stamp}  {line}")
         excess = self.log_line_count - 600
         if excess > 0:
             view.delete("1.0", f"{excess + 1}.0")
@@ -528,9 +525,8 @@ class SwitchGui:
         self.log("Activity log copied to the clipboard.")
 
     def export_log(self):
-        """Export log to CSV or TXT file."""
         lines = self.log_view.get("1.0", "end-1c").splitlines()
-        if LogExporter.export(lines, "txt"):
+        if save_log_text(lines, self.root):
             self.log("Activity log exported successfully.")
 
     def build_diagnostics_report(self, tail_lines=40):
