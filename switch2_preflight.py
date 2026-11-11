@@ -84,7 +84,8 @@ ConvertTo-Json -InputObject @($rules | Where-Object { $null -ne $_ }) -Depth 4 -
 
 
 # Everything that could carry traffic between the offline network and the internet:
-# the global router flag, per-interface forwarding, and Internet Connection Sharing.
+# the global router flag, per-interface forwarding, Internet Connection Sharing and
+# a Windows network bridge (the MAC Bridge miniport, and adapters bound to it).
 ISOLATION_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $router = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name IPEnableRouter -ErrorAction SilentlyContinue
@@ -105,11 +106,23 @@ try {
     }
 }
 catch { $sharingReadable = $false }
+$bridged = @()
+$bridgeReadable = $true
+try {
+    $bridged += @(Get-NetAdapter -IncludeHidden | Where-Object {
+        $_.InterfaceDescription -like '*MAC Bridge Miniport*' -and $_.Status -ne 'Disabled'
+    } | ForEach-Object { $_.Name })
+    $bridged += @(Get-NetAdapterBinding -ComponentID ms_bridge -ErrorAction SilentlyContinue |
+        Where-Object { $_.Enabled } | ForEach-Object { $_.Name })
+}
+catch { $bridgeReadable = $false }
 ConvertTo-Json -InputObject @([pscustomobject]@{
     ip_enable_router = [int]($null -ne $router -and $router.IPEnableRouter -eq 1)
     forwarding = @($forwarding | Where-Object { $null -ne $_ })
     shared = @($shared)
     sharing_readable = $sharingReadable
+    bridged = @($bridged | Select-Object -Unique)
+    bridge_readable = $bridgeReadable
 }) -Depth 4 -Compress
 """
 
@@ -414,12 +427,17 @@ def _isolation(data, offline_name=None):
     shared = sorted(set(data.get("shared", ())))
     if shared:
         problems.append(f"Internet Connection Sharing is on for {', '.join(shared[:3])}")
+    bridged = sorted(set(data.get("bridged", ())))
+    if bridged:
+        problems.append(f"a Windows network bridge includes {', '.join(bridged[:3])}")
     if problems:
         text = "; ".join(problems)
         return "fail", f"{text[0].upper()}{text[1:]}. Turn it off before using the Switch 2 offline."
-    if not data.get("sharing_readable", True):
-        return "warn", "Forwarding is off, but Windows did not report whether Internet Connection Sharing is on."
-    return "pass", "Forwarding and Internet Connection Sharing are off; nothing links the two networks."
+    unread = [name for name, key in (("Internet Connection Sharing", "sharing_readable"),
+                                     ("network bridging", "bridge_readable")) if not data.get(key, True)]
+    if unread:
+        return "warn", f"Forwarding is off, but Windows did not report {' or '.join(unread)}."
+    return "pass", "Forwarding, Internet Connection Sharing and bridging are off; nothing links the two networks."
 
 
 def check_isolation(host=None):

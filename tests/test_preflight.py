@@ -137,9 +137,6 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(_isolation(data)[0], "warn")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 def _route(index=7, source=HOST, next_hop="0.0.0.0", extra=()):
     addresses = [{"ip": HOST, "prefix": 24, "index": 7, "alias": "Ethernet"},
@@ -179,3 +176,25 @@ class TargetRouteTests(unittest.TestCase):
         data = _route()
         data["addresses"] = data["addresses"][1:]
         self.assertEqual(_target_route(data, HOST, 24, SWITCH)[0], "fail")
+
+
+class BridgeIsolationTests(unittest.TestCase):
+    CLEAR = {"ip_enable_router": 0, "forwarding": [], "shared": [], "sharing_readable": True,
+             "bridged": [], "bridge_readable": True}
+
+    def test_nothing_linking_the_networks_passes(self):
+        self.assertEqual(_isolation(self.CLEAR)[0], "pass")
+
+    def test_a_network_bridge_fails_and_names_its_members(self):
+        state, detail = _isolation({**self.CLEAR, "bridged": ["Ethernet", "WiFi"]})
+        self.assertEqual(state, "fail")
+        self.assertIn("network bridge includes Ethernet, WiFi", detail)
+
+    def test_unreadable_bridging_or_sharing_does_not_pass(self):
+        for key in ("bridge_readable", "sharing_readable"):
+            with self.subTest(key=key):
+                self.assertEqual(_isolation({**self.CLEAR, key: False})[0], "warn")
+
+
+if __name__ == "__main__":
+    unittest.main()

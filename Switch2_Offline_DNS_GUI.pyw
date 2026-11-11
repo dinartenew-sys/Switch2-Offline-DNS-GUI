@@ -32,7 +32,9 @@ from switch2_dialogs import (
     entry, heading, label,
 )
 from switch2_theme_enhanced import CHIP_BG, NOTICE_BG, PILL, SELECTION, TIMESTAMP
-from switch2_config import DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, load_profile
+from switch2_config import (
+    DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, load_profile, load_setting,
+)
 from switch2_firewall import run_firewall
 from switch2_lan import any_backup_saved, list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
@@ -78,6 +80,24 @@ SETUP_STATES = {
 
 # Only the record types a console connectivity test is ever likely to send;
 # anything else just falls back to "type N" rather than growing this table.
+# The checks that must all read "pass", freshly, before anything talks to the console:
+# the injector always, and the responder and the watchdog too in Strict offline mode.
+REQUIRED_OFFLINE_CHECKS = ("Ethernet", "Default routes", "Isolation")
+
+
+def required_checks_problem(checks):
+    """The first required check that did not pass, as (name, state, detail), or None.
+
+    A missing or unreadable result counts as not passing.
+    """
+    states = {name: (state, detail) for name, state, detail in checks or ()}
+    for name in REQUIRED_OFFLINE_CHECKS:
+        state, detail = states.get(name, ("unknown", "Windows did not return this check."))
+        if state != "pass":
+            return name, state, detail
+    return None
+
+
 DNS_QTYPE_NAMES = {
     1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX",
     16: "TXT", 28: "AAAA", 33: "SRV", 41: "OPT", 65: "HTTPS",
@@ -125,6 +145,10 @@ class SwitchGui:
         # Default routes check expects that, Manage is locked, and a watchdog stops
         # the server if forwarding or sharing ever links the two networks.
         self.dual_network = False
+        # Strict offline mode: the responder also needs fresh, complete passes of every
+        # required check to start, and a watchdog re-checks them in either mode.
+        self.strict_offline = load_setting("strict_offline", False)
+        self.session_strict = False
         self.isolation_timer = None
         self.advanced_dialog = None
 
@@ -340,21 +364,14 @@ class SwitchGui:
                 raise ValueError(f"Switch IP must be on the PC's wired subnet ({subnet}).")
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
-        checks = run_preflight(
-            self.host, target, adapter_id=self.lan_adapter_id,
-            prefix=self.prefix,
-            dual_network=self.dual_network,
-            firewall_interface=self.offline_adapter_name() if self.dual_network else None,
-        )
-        states = {name: (state, detail) for name, state, detail in checks or ()}
         # Firewalls' inbound DNS/HTTP allow rules are *not* isolation proof.
         # Fail closed for any unreadable or incomplete Windows networking check.
-        for name in ("Ethernet", "Default routes", "Isolation"):
-            state, detail = states.get(name, ("unknown", "No result"))
-            if state != "pass":
-                raise RuntimeError(f"Offline check failed ({name}: {state}). {detail} "
-                                   "Confirm the console LAN, default routes, forwarding, "
-                                   "ICS and bridge settings; retry only when checks pass.")
+        problem = required_checks_problem(self.fresh_checks(self.dual_network, switch_ip=target))
+        if problem is not None:
+            name, state, detail = problem
+            raise RuntimeError(f"Offline check failed ({name}: {state}). {detail} "
+                               "Confirm the console LAN, default routes, forwarding, "
+                               "ICS and bridge settings; retry only when checks pass.")
         # A private target on the right subnet is not enough: confirm Windows would
         # really use the offline adapter, and pin the connection to it.
         route, detail, interface_index = check_target_route(self.host, self.prefix, target)
@@ -362,6 +379,23 @@ class SwitchGui:
             raise RuntimeError(f"Offline check failed (Route to {target}: {route}). {detail}")
         # These are read-only software checks, not absolute proof of physical isolation.
         return interface_index
+
+    def fresh_checks(self, dual_network, switch_ip=None):
+        """A new, read-only reading of every pre-flight check; never a cached result."""
+        return run_preflight(
+            self.host, switch_ip or self.switch_ip, adapter_id=self.lan_adapter_id,
+            prefix=self.prefix,
+            dual_network=dual_network,
+            firewall_interface=self.offline_adapter_name() if dual_network else None,
+        )
+
+    def offline_session_check(self, dual_network):
+        """The Strict offline watchdog's check, as (state, detail) like a setup row."""
+        problem = required_checks_problem(self.fresh_checks(dual_network))
+        if problem is None:
+            return "pass", "Ethernet, default routes and isolation all pass."
+        name, state, detail = problem
+        return state, f"{name}: {detail}"
 
     def check_injector(self):
         if self.closing or self.pending & {"inject_check", "inject_send", "lan", "renew", "firewall"}:
@@ -508,6 +542,9 @@ class SwitchGui:
         self.current_ip = label(sidebar, "Current IP   Reading…", weight="bold", size=10)
         self.current_ip.pack(anchor="w", pady=(8, 1))
         label(sidebar, f"Test PC {self.host}   /   Switch 2 {self.switch_ip}", fg=MUTED, size=9).pack(anchor="w")
+        self.mode_label = label(sidebar, "", fg=MUTED, size=9)
+        self.mode_label.pack(anchor="w")
+        self.refresh_mode_label()
         self.port_info_label = label(
             sidebar, f"DNS UDP {self.dns_port}   /   HTTP TCP {self.http_port}", fg=MUTED, size=9
         )
@@ -1103,7 +1140,10 @@ class SwitchGui:
         entries = sorted(self.blocked_dns.values(), key=lambda entry: entry["count"], reverse=True)
         total = sum(entry["count"] for entry in entries)
         names = len({entry["hostname"] for entry in entries})
-        self.log(f"Other DNS queries this session: {names} name(s), {total} request(s), none answered.")
+        # These are refusals by this responder, not proof of isolation: a console with a
+        # cached address, its own DNS or another path out would never ask this PC.
+        self.log(f"Other DNS queries this session: {names} name(s), {total} request(s), none answered "
+                 "by this responder. Labels below describe each name; they block nothing extra.")
         for entry in entries:
             qtype_name = DNS_QTYPE_NAMES.get(entry["qtype"], f"type {entry['qtype']}")
             plural = "" if entry["count"] == 1 else "s"
@@ -1133,9 +1173,18 @@ class SwitchGui:
 
         recognize_switch1 = self.recognize_switch1
         dual_network = self.dual_network
+        strict = self.session_strict = self.strict_offline
         diagnostic_ports = DIAGNOSTIC_PORTS if self.diagnostic_enabled else ()
 
         def start_responders():
+            if strict:
+                problem = required_checks_problem(self.fresh_checks(dual_network))
+                if problem is not None:
+                    name, state, detail = problem
+                    self.log(f"Strict offline: {name} is {SETUP_STATES.get(state, SETUP_STATES['unknown'])[0]}, "
+                             f"so the server was not started. {detail}")
+                    return False
+                self.log("Strict offline: Ethernet, default routes and isolation all pass.")
             ethernet, detail = check_ethernet(self.host, self.prefix)
             if ethernet != "pass":
                 self.log(f"Ethernet is not ready. {detail}")
@@ -1183,7 +1232,11 @@ class SwitchGui:
         self.isolation_timer = None
         if self.responders is None or self.closing or "isolation" in self.pending:
             return
-        self.work("isolation", lambda: check_isolation(self.host))
+        if self.session_strict:
+            dual_network = self.dual_network
+            self.work("isolation", lambda: self.offline_session_check(dual_network))
+        else:
+            self.work("isolation", lambda: check_isolation(self.host))
 
     def cancel_isolation_check(self):
         if self.isolation_timer is not None:
@@ -1246,7 +1299,7 @@ class SwitchGui:
         self.pending.discard(operation)
         if operation == "start":
             self.responders = result or None
-            if result and self.dual_network:
+            if result and (self.dual_network or self.session_strict):
                 self.schedule_isolation_check()
             self.show_status("SERVER RUNNING" if result else "START FAILED", ACCENT if result else RED)
             if not result:
@@ -1378,6 +1431,11 @@ class SwitchGui:
         if self.advanced_dialog is not None or self.lan_dialog is not None:
             return
         self.advanced_dialog = AdvancedSettingsDialog(self.root, self)
+
+    def refresh_mode_label(self):
+        mode = "Dual-network" if self.dual_network else "Direct cable"
+        strict = "   •   Strict offline ON" if self.strict_offline else ""
+        self.mode_label.configure(text=f"Mode   {mode}{strict}", fg=ACCENT if self.strict_offline else MUTED)
 
     def refresh_port_labels(self):
         self.port_info_label.configure(text=f"DNS UDP {self.dns_port}   /   HTTP TCP {self.http_port}")

@@ -84,10 +84,12 @@ class MainWindowTests(unittest.TestCase):
             self.probes.append(address)
             return self.switch_answers.is_set()
 
+        self.setup_rows = [SETUP_OK]
+
         def fake_setup_check(*args, **kwargs):
             self.setup_checks += 1
             self.hold_setup_check.wait(10)
-            return SETUP_OK
+            return self.setup_rows.pop(0) if len(self.setup_rows) > 1 else self.setup_rows[0]
 
         self.firewall_calls = []
 
@@ -327,6 +329,66 @@ class MainWindowTests(unittest.TestCase):
         dialog.dual_var.set(True)
         dialog.apply()
         self.assertTrue(self.gui.dual_network)
+
+    def test_strict_offline_refuses_to_start_on_a_fresh_warning(self):
+        self.gui.strict_offline = True
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6 on Ethernet."),
+                            ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
+        before = self.setup_checks
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "START FAILED")
+        self.assertGreater(self.setup_checks, before)  # a fresh read, not the cached rows
+        self.wait_until(lambda: "Strict offline: Default routes is CHECK" in self.gui.log_view.get("1.0", "end"))
+
+    def test_strict_offline_treats_a_missing_check_as_a_refusal(self):
+        self.gui.strict_offline = True
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "pass", ""))]
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "START FAILED")
+        self.wait_until(lambda: "Isolation is UNKNOWN" in self.gui.log_view.get("1.0", "end"))
+
+    def test_strict_offline_watchdog_runs_in_direct_cable_mode_and_stops_on_unknown(self):
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 0.05)
+        self.gui.strict_offline = True
+        unreadable = (("Ethernet", "pass", ""), ("Default routes", "unknown", "Unable to read IPv6."),
+                      ("Isolation", "pass", ""), ("Firewall", "pass", ""))
+        self.setup_rows = [SETUP_OK, unreadable]
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING")
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertIn("could not confirm isolation: Default routes: Unable to read IPv6.",
+                      self.gui.log_view.get("1.0", "end"))
+
+    def test_without_strict_offline_direct_cable_mode_keeps_its_old_start(self):
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6 on Ethernet."),
+                            ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "SERVER RUNNING")
+        self.assertIsNone(self.gui.isolation_timer)
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def test_strict_offline_setting_is_saved_and_locked_while_running(self):
+        dialog = self.open_advanced()
+        dialog.strict_var.set(True)
+        dialog.apply()
+        self.assertTrue(self.gui.strict_offline)
+        self.assertTrue(json.loads(self.prefs_file.read_text(encoding="utf-8"))["settings"]["strict_offline"])
+        self.assertIn("Strict offline ON", self.gui.mode_label["text"])
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        dialog = self.open_advanced()
+        dialog.strict_var.set(False)
+        dialog.apply()
+        self.assertTrue(self.gui.strict_offline)
+        self.assertIn("Stop the server first", dialog.feedback["text"])
+        dialog.dismiss()
+        self.gui.stop()
+        self.wait_until_idle()
 
     def show_clear_state(self, lan_state, backup):
         self.gui.firewall_rules_active = False

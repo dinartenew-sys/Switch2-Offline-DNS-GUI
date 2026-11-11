@@ -99,6 +99,19 @@ class LoadSaveTests(unittest.TestCase):
         self.prefs.write_text("{ not json", encoding="utf-8")
         self.assertEqual(load_profile(), DEFAULT_PROFILE)
 
+    def test_settings_round_trip_and_keep_other_keys(self):
+        self.prefs.write_text(json.dumps({"theme": "light"}), encoding="utf-8")
+        self.assertFalse(switch2_config.load_setting("strict_offline", False))
+        self.assertTrue(switch2_config.save_setting("strict_offline", True))
+        self.assertTrue(switch2_config.load_setting("strict_offline", False))
+        save_profile(LanProfile("10.0.0.1", "10.0.0.2", 24))
+        data = json.loads(self.prefs.read_text(encoding="utf-8"))
+        self.assertEqual((data["theme"], data["settings"]["strict_offline"]), ("light", True))
+
+    def test_a_non_boolean_setting_falls_back_to_the_default(self):
+        self.prefs.write_text(json.dumps({"settings": {"strict_offline": "yes"}}), encoding="utf-8")
+        self.assertFalse(switch2_config.load_setting("strict_offline", False))
+
 
 if __name__ == "__main__":
     unittest.main()

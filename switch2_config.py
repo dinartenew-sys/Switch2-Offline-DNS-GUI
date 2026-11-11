@@ -82,21 +82,47 @@ def load_profile() -> LanProfile:
         return DEFAULT_PROFILE
 
 
-def save_profile(profile: LanProfile) -> bool:
-    """Persist the profile, keeping any other preference keys (such as the theme)."""
-    data = {}
+def load_setting(name: str, default: bool) -> bool:
+    """A saved on/off preference, or `default` when it is missing or unreadable."""
+    try:
+        value = json.loads(PREFS_FILE.read_text(encoding="utf-8"))["settings"][name]
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return default
+    return value if isinstance(value, bool) else default
+
+
+def save_setting(name: str, value: bool) -> bool:
+    """Persist one on/off preference, keeping every other key."""
+    data = _read_prefs()
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    settings[name] = bool(value)
+    data["settings"] = settings
+    return _write_prefs(data)
+
+
+def _read_prefs() -> dict:
     try:
         if PREFS_FILE.exists():
             loaded = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                data = loaded
+                return loaded
     except (OSError, json.JSONDecodeError):
-        data = {}
-    data["lan_profile"] = {
-        "pc_ip": profile.pc_ip, "switch_ip": profile.switch_ip, "prefix": profile.prefix,
-    }
+        pass
+    return {}
+
+
+def _write_prefs(data: dict) -> bool:
     try:
         PREFS_FILE.write_text(json.dumps(data), encoding="utf-8")
         return True
     except OSError:
         return False
+
+
+def save_profile(profile: LanProfile) -> bool:
+    """Persist the profile, keeping any other preference keys (such as the theme)."""
+    data = _read_prefs()
+    data["lan_profile"] = {
+        "pc_ip": profile.pc_ip, "switch_ip": profile.switch_ip, "prefix": profile.prefix,
+    }
+    return _write_prefs(data)

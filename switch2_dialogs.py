@@ -4,7 +4,9 @@ import tkinter as tk
 from tkinter import ttk
 
 from switch2_adapter import run_adapter_action
-from switch2_config import LanProfile, MAX_PREFIX, MIN_PREFIX, load_profile, save_profile, validate_profile
+from switch2_config import (
+    LanProfile, MAX_PREFIX, MIN_PREFIX, load_profile, save_profile, save_setting, validate_profile,
+)
 from switch2_lan import any_backup_saved
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
@@ -354,9 +356,17 @@ class AdvancedSettingsDialog:
                                    "forwarding or sharing ever links the two networks.",
                             self.dual_var, wraplength=560)
         dual_box.pack(anchor="w", fill="x")
+        self.strict_var = tk.BooleanVar(value=gui.strict_offline)
+        strict_box = checkbox(panel, "Strict offline mode: Start server also needs fresh passes of Ethernet, "
+                                     "Default routes and Isolation (forwarding, sharing, bridging), and the "
+                                     "server stops if any later check fails or cannot be read. Check loader "
+                                     "and Send JS always need these checks.",
+                              self.strict_var, wraplength=560)
+        strict_box.pack(anchor="w", fill="x", pady=(2, 0))
         if not can_edit:
             # The startup checks and the watchdog belong to the mode the server started in.
             dual_box.configure(state="disabled")
+            strict_box.configure(state="disabled")
             label(panel, "Stop the server to change the network mode.", bg=BG, fg=MUTED, size=9).pack(
                 anchor="w", padx=(24, 0))
 
@@ -459,6 +469,10 @@ class AdvancedSettingsDialog:
             self.feedback.configure(text=str(exc))
             return
         mode_changed = self.dual_var.get() != self.gui.dual_network
+        strict_changed = self.strict_var.get() != self.gui.strict_offline
+        if strict_changed and (self.gui.responders is not None or self.gui.pending & {"start", "stop"}):
+            self.feedback.configure(text="Stop the server first, then change Strict offline mode.")
+            return
         if mode_changed:
             blocker = self.mode_change_blocker()
             if blocker:
@@ -513,6 +527,13 @@ class AdvancedSettingsDialog:
             self.gui.dual_network = self.dual_var.get()
             self.gui.log("Dual-network mode " + ("on." if self.gui.dual_network else "off."))
             self.gui.refresh_setup()
+        if strict_changed:
+            self.gui.strict_offline = self.strict_var.get()
+            if not save_setting("strict_offline", self.gui.strict_offline):
+                self.gui.log("Could not save the Strict offline setting; it applies to this session only.")
+            self.gui.log("Strict offline mode " + ("on." if self.gui.strict_offline else "off."))
+        if mode_changed or strict_changed:
+            self.gui.refresh_mode_label()
         self.gui.log("Advanced settings applied.")
         self.dismiss()
 

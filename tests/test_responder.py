@@ -103,9 +103,6 @@ class LiveLoopbackTests(unittest.TestCase):
             responders.close()
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class CommandLineBindTests(unittest.TestCase):
     def parse(self, host):
