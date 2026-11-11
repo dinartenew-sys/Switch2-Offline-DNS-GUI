@@ -1,3 +1,56 @@
+SWITCH 2 OFFLINE TOOLKIT V4.1 - INTEGRATED PAYLOAD INJECTOR
+========================================================
+
+This is a separate, offline source-code copy based on the user's v4.0 DNS GUI.
+It includes an in-window CivSwitch JavaScript payload sender. The original DNS,
+HTTP, firewall, LAN, diagnostics, and test functions are retained.
+
+HOW TO USE THE NEW PAYLOAD INJECTOR
+----------------------------------
+1. Extract ALL files, then run Open_Switch2_GUI.bat on Windows with Python 3
+   and Tkinter installed. The app requests administrator privileges to manage
+   networking; the injector by itself does not require elevated permissions.
+2. Apply the correct OFFLINE LAN settings, review Pre-flight Check, and ensure
+   Windows forwarding, Internet Connection Sharing and bridging are disabled.
+   With dual-network mode, keep internet on the OTHER adapter, never on the
+   Switch-facing adapter. The switch-facing adapter must have no gateway.
+3. Start the DNS/HTTP server if needed for your CivSwitch workflow. Launch
+   CivSwitch on the console until it says it is awaiting a payload.
+4. In the new CIVSWITCH PAYLOAD INJECTOR panel, choose Switch IP and port
+   (defaults 192.168.77.2:9026), then Browse JS and select a trusted .js file.
+5. Optional: Check loader. This only checks that the TCP port accepts a
+   connection: it DOES NOT authenticate the program on the other end. The
+   console may log 'No valid data received' from this empty connection.
+6. Select Send JS. Read the confirmation and approve the exact selected file.
+   A FRESH read-only Ethernet, default-route and isolation check must pass
+   BEFORE the file is sent. Results appear in the existing Activity log.
+7. Restore the original DNS/network settings using your existing v4.0 controls
+   when finished. The injector does not change adapter/firewall settings.
+
+SAFETY AND LIMITATIONS
+----------------------
+- Payloads are NEVER sent automatically. Sending JavaScript executes it in the
+  console-side loader; only select code you trust. A cancelled transfer cannot
+  undo a payload that already reached the console.
+- Windows checks are a useful safeguard, NOT proof of zero internet exposure.
+  A network bridge or unexpected router/hardware path may evade some checks.
+  For strict isolation, physically unplug the internet/WAN path.
+- Local network checks can report UNKNOWN if Windows restricts inspection.
+  The injector will not send while a required check is UNKNOWN/WARN/FAIL.
+- Default local IP/port are 192.168.77.2:9026. The console must be on the same
+  /24 subnet as the offline PC interface (192.168.77.1/24 by default).
+- A TCP-open result alone is NOT authentication of CivSwitch.
+- Reply is read up to 128 KiB, 120 log lines are shown; click Export to save
+  the Activity log. A response timeout after sending does not prove failure.
+- Existing *.exe binaries from the original archive have deliberately been
+  excluded; they would be OUTDATED and would lack the injector. To build a
+  new single-file .exe, run build_exe.bat on your own Windows machine.
+- This copy has not been tested with a physical Switch 2. Python checks and
+  simulated-loader tests are provided in tests/test_injector.py.
+
+ORIGINAL v4.0 README (retained below)
+====================================
+
 SWITCH 2 OFFLINE DNS GUI V4.0 FOR WINDOWS
 ========================================
 
