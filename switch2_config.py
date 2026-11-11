@@ -8,10 +8,18 @@ file the theme uses; reads fall back to the default when it is missing or invali
 
 import ipaddress
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 PREFS_FILE = Path.home() / ".switch2_prefs.json"
+APP_FOLDER_NAME = "Switch2OfflineDnsGui"
+
+
+def app_data_dir() -> Path:
+    """The per-user folder for logs, history and the payload library (not created here)."""
+    return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / APP_FOLDER_NAME
 
 DEFAULT_PC_IP = "192.168.77.1"
 DEFAULT_SWITCH_IP = "192.168.77.2"

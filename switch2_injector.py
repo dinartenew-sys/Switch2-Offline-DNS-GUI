@@ -24,7 +24,30 @@ LOCAL_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in (
 
 
 class InjectionCancelled(Exception):
-    """The user closed the application before the transfer completed."""
+    """The user cancelled, or closed the application, before anything was sent."""
+
+
+class TransferInterrupted(Exception):
+    """The transfer stopped after bytes may already have reached the loader.
+
+    `stage` is "sending" (part or all of the payload may have been delivered) or
+    "waiting" (the payload was sent; only the reply was cut short). Either way the
+    payload is never sent again automatically.
+    """
+
+    def __init__(self, stage, cause):
+        super().__init__(str(cause))
+        self.stage = stage
+        self.cause = cause
+
+
+# What can honestly be said about a send; none of these confirms execution on the console.
+OUTCOMES = {
+    "not_sent": "Nothing was sent.",
+    "transmission_started": "Sending started, so some or all of the payload may have been delivered.",
+    "send_completed": "The payload was sent; no reply came back.",
+    "reply_received": "The payload was sent and the loader replied.",
+}
 
 
 @dataclass(frozen=True)
@@ -33,6 +56,10 @@ class PayloadReply:
     text: str
     timed_out: bool
     truncated: bool
+
+    @property
+    def outcome(self):
+        return "reply_received" if self.text else "send_completed"
 
 
 def validate_target(host, port):
@@ -111,12 +138,17 @@ def check_loader(host, port=DEFAULT_PORT, *, timeout=3, source=None, interface_i
 
 
 def send_js(host, port, path, *, payload_bytes=None, cancelled=None, connect_timeout=5,
-            reply_timeout=120, max_reply_bytes=MAX_REPLY_BYTES, source=None, interface_index=None):
+            reply_timeout=120, max_reply_bytes=MAX_REPLY_BYTES, source=None, interface_index=None,
+            progress=None):
     """Send one JS file, half-close, and collect bounded response text.
 
-    After sending, a reply timeout does not prove that JS failed to execute.
-    Cancellation is checked while reading the response, at <= 1 second intervals.
+    progress(stage) is called with "connecting", "sending" and "waiting". A failure
+    before "sending" raises the original error (nothing was sent); from then on it
+    raises TransferInterrupted with the stage. After sending, a reply timeout does
+    not prove that JS failed to execute. Cancellation is checked while reading the
+    response, at <= 1 second intervals; it cannot recall bytes already delivered.
     """
+    progress = progress or (lambda stage: None)
     host, port = validate_target(host, port)
     payload = load_js(path) if payload_bytes is None else payload_bytes
     if not isinstance(payload, bytes) or not payload or len(payload) > MAX_PAYLOAD_BYTES:
@@ -124,13 +156,19 @@ def send_js(host, port, path, *, payload_bytes=None, cancelled=None, connect_tim
     if cancelled is not None and cancelled.is_set():
         raise InjectionCancelled("Payload operation cancelled.")
 
+    progress("connecting")
     with connect(host, port, timeout=connect_timeout, source=source,
                  interface_index=interface_index) as connection:
         connection.settimeout(connect_timeout)
         if cancelled is not None and cancelled.is_set():
             raise InjectionCancelled("Payload operation cancelled.")
-        connection.sendall(payload)
-        connection.shutdown(socket.SHUT_WR)
+        progress("sending")
+        try:
+            connection.sendall(payload)
+            connection.shutdown(socket.SHUT_WR)
+        except OSError as exc:
+            raise TransferInterrupted("sending", exc) from exc
+        progress("waiting")
         connection.settimeout(1.0)
 
         reply = bytearray()
@@ -139,7 +177,7 @@ def send_js(host, port, path, *, payload_bytes=None, cancelled=None, connect_tim
         timed_out = False
         while True:
             if cancelled is not None and cancelled.is_set():
-                raise InjectionCancelled("Payload operation cancelled.")
+                raise TransferInterrupted("waiting", InjectionCancelled("Stopped waiting for a reply."))
             if monotonic() >= deadline:
                 timed_out = True
                 break
@@ -147,6 +185,8 @@ def send_js(host, port, path, *, payload_bytes=None, cancelled=None, connect_tim
                 piece = connection.recv(65536)
             except socket.timeout:
                 continue
+            except OSError as exc:
+                raise TransferInterrupted("waiting", exc) from exc
             if not piece:
                 break
             remaining = max_reply_bytes - len(reply)

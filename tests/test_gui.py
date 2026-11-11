@@ -106,6 +106,11 @@ class MainWindowTests(unittest.TestCase):
         self.addCleanup(prefs_folder.cleanup)
         self.prefs_file = Path(prefs_folder.name, "prefs.json")
         self.replace(switch2_config, "PREFS_FILE", self.prefs_file)
+        # History, the payload library and logs go to app data; keep them in the temp folder too.
+        self.app_data = Path(prefs_folder.name, "appdata")
+        environment = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.app_data)})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.profile_applied = False
         self.replace(switch2_dialogs, "any_backup_saved", lambda: self.profile_applied)
 
@@ -378,7 +383,7 @@ class MainWindowTests(unittest.TestCase):
         dialog.apply()
         self.assertTrue(self.gui.strict_offline)
         self.assertTrue(json.loads(self.prefs_file.read_text(encoding="utf-8"))["settings"]["strict_offline"])
-        self.assertIn("Strict offline ON", self.gui.mode_label["text"])
+        self.assertIn("Strict offline", self.gui.mode_label["text"])
         self.gui.start()
         self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
         dialog = self.open_advanced()
@@ -389,6 +394,179 @@ class MainWindowTests(unittest.TestCase):
         dialog.dismiss()
         self.gui.stop()
         self.wait_until_idle()
+
+    def payload_file(self, text="log('hi')"):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        payload = Path(folder.name, "test.js")
+        payload.write_text(text, encoding="utf-8")
+        return payload
+
+    def history(self, demo=False):
+        from switch2_history import load_records
+        return load_records(demo=demo)
+
+    def send_and_wait(self, payload, *, confirm=True):
+        app = load_gui()
+        questions = []
+        self.replace(app.messagebox, "askyesno", lambda title, message, **kwargs: questions.append(message) or confirm)
+        self.gui.inject_payload_path.set(str(payload))
+        self.gui.send_payload()
+        self.wait_until_idle()
+        return questions
+
+    def test_send_confirms_the_exact_digest_and_records_the_attempt(self):
+        import hashlib
+
+        from switch2_demo import LoopbackLoader
+
+        loader = LoopbackLoader().start()
+        self.addCleanup(loader.close)
+        self.gui.inject_target_port.set(str(loader.port))
+        payload = self.payload_file()
+        digest = hashlib.sha256(b"log('hi')").hexdigest()
+        questions = self.send_and_wait(payload)
+        self.assertIn(f"SHA-256 of those bytes: {digest}", questions[0])
+        self.assertIn("does not show they are safe", questions[0])
+        self.assertEqual(self.gui.inject_status["text"], "SENT · REPLY")
+        self.wait_until(lambda: "console execution is not confirmed" in self.gui.log_view.get("1.0", "end"))
+        (record,) = self.history()
+        self.assertEqual((record["kind"], record["outcome"]), ("payload_send", "reply_received"))
+        self.assertEqual(record["context"]["sha256"], digest)
+        self.assertEqual([stage["stage"] for stage in record["stages"]],
+                         ["checking", "connecting", "sending", "waiting"])
+        self.assertIn("Route to 127.0.0.1", [check["name"] for check in record["checks"]])
+
+    def test_a_library_digest_mismatch_refuses_before_asking(self):
+        import switch2_payloads
+
+        payload = self.payload_file()
+        entry = switch2_payloads.PayloadEntry(path=str(payload), name="Test", expected_sha256="0" * 64)
+        switch2_payloads.save_library((entry,))
+        questions = self.send_and_wait(payload)
+        self.assertEqual(questions, [])
+        self.assertEqual(self.gui.inject_status["text"], "DIGEST MISMATCH")
+        self.assertEqual(self.history()[0]["outcome"], "not_sent")
+
+    def test_an_interrupted_send_is_reported_and_never_resent(self):
+        from switch2_injector import TransferInterrupted
+
+        app = load_gui()
+        calls = []
+
+        def interrupted(*args, **kwargs):
+            calls.append(1)
+            kwargs["progress"]("connecting")
+            kwargs["progress"]("sending")
+            raise TransferInterrupted("sending", ConnectionResetError("reset by peer"))
+
+        self.replace(app, "send_js", interrupted)
+        self.send_and_wait(self.payload_file())
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.gui.inject_status["text"], "SEND INTERRUPTED")
+        self.wait_until(lambda: "will not be sent again automatically" in self.gui.log_view.get("1.0", "end"))
+        self.assertEqual(self.history()[0]["outcome"], "transmission_started")
+
+    def test_cancel_while_waiting_reports_sent_without_a_reply(self):
+        from switch2_injector import TransferInterrupted
+
+        app = load_gui()
+        waiting = threading.Event()
+
+        def wait_for_cancel(*args, cancelled=None, progress=None, **kwargs):
+            progress("waiting")
+            waiting.set()
+            cancelled.wait(10)
+            raise TransferInterrupted("waiting", RuntimeError("Stopped waiting for a reply."))
+
+        self.replace(app, "send_js", wait_for_cancel)
+        self.replace(app.messagebox, "askyesno", lambda *args, **kwargs: True)
+        self.gui.inject_payload_path.set(str(self.payload_file()))
+        self.gui.send_payload()
+        self.wait_until(waiting.is_set)
+        self.wait_until(lambda: self.gui.inject_status["text"] == "WAITING FOR REPLY…")
+        self.assertEqual(str(self.gui.inject_cancel_button["state"]), "normal")
+        self.gui.cancel_injector()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.inject_status["text"], "SENT · NO REPLY")
+        self.assertEqual(str(self.gui.inject_cancel_button["state"]), "disabled")
+
+    def test_an_absent_loader_is_waiting_rather_than_a_failure(self):
+        app = load_gui()
+        self.replace(app, "check_loader", lambda *args, **kwargs: False)
+        self.gui.check_injector()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.inject_status["text"], "NO LOADER YET")
+        self.assertEqual(self.history()[0]["outcome"], "absent")
+
+    def test_guide_and_injector_hint_follow_the_setup(self):
+        self.gui.refresh_setup()
+        self.wait_until_idle()
+        self.assertIn("Run full sequence", self.gui.router_status["text"])
+        self.assertIn("choose a .js file", self.gui.inject_hint["text"])
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6."),
+                            ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
+        self.gui.inject_payload_path.set("x.js")
+        self.gui.refresh_setup()
+        self.wait_until_idle()
+        self.assertIn("fix Default routes (CHECK)", self.gui.router_status["text"])
+        self.assertIn("refuse while Default routes shows CHECK", self.gui.inject_hint["text"])
+
+    def test_the_activity_panel_says_how_many_lines_it_dropped(self):
+        app = load_gui()
+        for number in range(app.MAX_VIEW_LINES + 30):
+            self.gui.log(f"line {number}")
+        self.wait_until(lambda: f"line {app.MAX_VIEW_LINES + 29}" in self.gui.log_view.get("1.0", "end"))
+        first = self.gui.log_view.get("1.0", "2.0")
+        self.assertTrue(first.startswith("["), first)
+        self.assertIn("earlier line(s) removed from this view", first)
+        self.assertEqual(self.gui.log_view.get("1.0", "end").count("removed from this view"), 1)
+
+    def test_export_preview_redacts_by_default(self):
+        from switch2_tool_dialogs import ExportPreviewDialog
+
+        text = "C:\\Users\\Dana\\x.log token=abc"
+        dialog = ExportPreviewDialog(self.root, "Export", lambda redacted: (
+            __import__("switch2_log_utils").redact(text) if redacted else text, 3))
+        self.assertNotIn("Dana", dialog.text)
+        self.assertIn("3 older line(s) left out", dialog.summary["text"])
+        dialog.redacted.set(False)
+        self.assertIn("Dana", dialog.text)
+        dialog.dismiss()
+
+    def test_full_sequence_is_recorded_in_history(self):
+        self.gui.run_sequence()
+        self.wait_until(lambda: "Full sequence finished." in self.gui.log_view.get("1.0", "end"))
+        self.wait_until_idle()
+        record = next(record for record in self.history() if record["kind"] == "full_sequence")
+        self.assertEqual(record["outcome"], "completed")
+        self.assertEqual([stage["stage"] for stage in record["stages"]],
+                         ["firewall rules added", "server started", "PC self-test passed"])
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def test_history_dialog_lists_and_filters_records(self):
+        from switch2_tool_dialogs import HistoryDialog
+
+        app = load_gui()
+        self.replace(app, "check_loader", lambda *args, **kwargs: False)
+        self.gui.check_injector()
+        self.wait_until_idle()
+        dialog = HistoryDialog(self.root, self.gui)
+        self.assertEqual(dialog.list.size(), 1)
+        dialog.date.set("1999-01-01")
+        dialog.apply_filters()
+        self.assertEqual(dialog.list.size(), 0)
+        dialog.dismiss()
+
+    def test_smoke_test_writes_its_result_without_a_window(self):
+        app = load_gui()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name, "smoke.json")
+        self.assertEqual(app.smoke_test(output), 0)
+        result = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual((result["resources"], result["tk"], result["build"]), ("ok", "ok", BUILD_ID))
 
     def show_clear_state(self, lan_state, backup):
         self.gui.firewall_rules_active = False
@@ -552,7 +730,7 @@ class MainWindowTests(unittest.TestCase):
         log = self.gui.log_view.get("1.0", "end")
         self.assertIn("Offline check failed (Default routes: warn)", log)
         self.assertNotIn("may still have run", log)
-        self.assertEqual(self.gui.inject_status["text"], "SEND FAILED")
+        self.assertEqual(self.gui.inject_status["text"], "NOT SENT")
 
     def open_advanced(self):
         self.gui.open_advanced_settings()
@@ -626,6 +804,119 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual((self.gui.dns_port, self.gui.http_port), ports)
         self.assertFalse(self.prefs_file.exists())
         dialog.dismiss()
+
+
+@unittest.skipUnless(WINDOWS, "the GUI is Windows-only")
+class DemoModeTests(unittest.TestCase):
+    """The whole demo flow against simulated readings and the loopback loader."""
+
+    def setUp(self):
+        import tkinter as tk
+
+        import switch2_config
+        import switch2_demo
+        import switch2_dialogs
+        import switch2_link
+
+        app = load_gui()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for target, name, value in (
+                (switch2_config, "PREFS_FILE", Path(folder.name, "prefs.json")),
+                (switch2_dialogs, "show_dialog", lambda window, root: None),
+                (switch2_link, "LINK_POLL_INTERVAL", 0.02),
+                (switch2_link, "PROBE_INTERVAL", 0.02),
+                (app, "build_id", lambda: BUILD_ID)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        environment = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(Path(folder.name, "appdata"))})
+        environment.start()
+        self.addCleanup(environment.stop)
+        # install() rewrites module globals; put every one of them back afterwards.
+        for module, names in ((switch2_dialogs, ("any_backup_saved", "list_other_adapters_with_default_route",
+                                                 "run_adapter_action")),
+                              (switch2_link, ("read_wired_links", "ping"))):
+            for name in names:
+                patcher = mock.patch.object(module, name, getattr(module, name))
+                patcher.start()
+                self.addCleanup(patcher.stop)
+        globals_patch = mock.patch.dict(app.__dict__)
+        globals_patch.start()
+        self.addCleanup(globals_patch.stop)
+        self.loader = switch2_demo.install(app.__dict__, "127.0.0.1")
+        self.addCleanup(self.loader.close)
+        self.errors = []
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.report_callback_exception = lambda kind, error, trace: self.errors.append(error)
+        self.gui = app.SwitchGui(self.root, host="127.0.0.1", switch_ip="127.0.0.1",
+                                 dns_port=free_port(socket.SOCK_DGRAM), http_port=free_port(socket.SOCK_STREAM),
+                                 demo=True, loader_port=self.loader.port)
+        self.gui.diagnostic_enabled = False
+        self.addCleanup(self.close_window)
+
+    def close_window(self):
+        self.gui.link_watch_stop.set()
+        if self.gui.responders is not None:
+            self.gui.responders.close()
+        if self.gui.log_file is not None:
+            self.gui.log_file.close()
+        for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            self.root.after_cancel(timer)
+        self.root.destroy()
+
+    def wait_until(self, done, timeout=10):
+        deadline = time.monotonic() + timeout
+        while not done():
+            if self.errors:
+                raise self.errors[0]
+            self.assertLess(time.monotonic(), deadline, "timed out waiting for the window")
+            self.root.update()
+            time.sleep(0.01)
+
+    def log_text(self):
+        return self.gui.log_view.get("1.0", "end")
+
+    def test_demo_runs_apply_sequence_and_send_without_touching_windows(self):
+        from switch2_history import load_records
+
+        self.assertIn("DEMO", self.root.title())
+        self.wait_until(lambda: not self.gui.pending)
+        self.assertEqual(self.gui.setup_rows["Ethernet"][0]["text"], "FIX")
+        self.assertIn("(simulated)", self.gui.setup_rows["Ethernet"][1]["text"])
+
+        self.gui.open_lan_settings()
+        self.wait_until(lambda: not self.gui.pending)
+        dialog = self.gui.lan_dialog
+        dialog.choice.current(0)
+        dialog.update_controls()
+        dialog.submit("apply")
+        self.wait_until(lambda: not self.gui.pending)
+        self.gui.dismiss_lan_settings()
+        self.wait_until(lambda: not self.gui.pending)
+        self.assertEqual(self.gui.setup_rows["Ethernet"][0]["text"], "OK")
+
+        self.gui.run_sequence()
+        self.wait_until(lambda: "Full sequence finished." in self.log_text())
+        self.wait_until(lambda: not self.gui.pending)
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        payload = Path(folder.name, "demo.js")
+        payload.write_text("log('demo')", encoding="utf-8")
+        self.gui.inject_payload_path.set(str(payload))
+        with mock.patch.object(load_gui().messagebox, "askyesno", return_value=True):
+            self.gui.send_payload()
+            self.wait_until(lambda: not self.gui.pending)
+        self.assertEqual(self.gui.inject_status["text"], "SENT · REPLY")
+        self.wait_until(lambda: "Demo loader (simulated)" in self.log_text())
+        self.assertEqual(self.loader.received, [b"log('demo')"])
+        kinds = {record["kind"] for record in load_records(demo=True)}
+        self.assertTrue({"lan_apply", "full_sequence", "payload_send"} <= kinds)
+        self.assertEqual(load_records(demo=False), [])
+        self.gui.stop()
+        self.wait_until(lambda: not self.gui.pending)
 
 
 if __name__ == "__main__":
