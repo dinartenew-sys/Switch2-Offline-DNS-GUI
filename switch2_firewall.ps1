@@ -8,6 +8,12 @@ param(
     # Dual-network mode: tie the rules to the offline adapter so nothing listens on the internet side.
     [ValidatePattern('^[^\x00-\x1f\x7f]{0,255}$')]
     [string]$InterfaceAlias,
+    # The LAN profile the rules allow: traffic from the Switch (remote) to this PC (local).
+    # The defaults keep older command lines and the historical profile working.
+    [ValidatePattern('^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$')]
+    [string]$LocalAddress = '192.168.77.1',
+    [ValidatePattern('^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$')]
+    [string]$RemoteAddress = '192.168.77.2',
     [switch]$Elevated
 )
 
@@ -19,9 +25,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 12
 }
 
-function Update-Switch2Firewall([string]$Action, [string]$InterfaceAlias) {
-    $localAddress = '192.168.77.1'
-    $remoteAddress = '192.168.77.2'
+function Update-Switch2Firewall([string]$Action, [string]$InterfaceAlias, [string]$LocalAddress, [string]$RemoteAddress) {
     $group = 'Switch2 Offline DNS GUI'
     $store = 'PersistentStore'
     $rules = @(
@@ -107,7 +111,7 @@ try {
     try { $ownsMutex = $mutex.WaitOne([TimeSpan]::FromSeconds(15)) }
     catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { exit 26 }
-    exit (Update-Switch2Firewall -Action $Action -InterfaceAlias $InterfaceAlias)
+    exit (Update-Switch2Firewall -Action $Action -InterfaceAlias $InterfaceAlias -LocalAddress $LocalAddress -RemoteAddress $RemoteAddress)
 }
 catch { exit 26 }
 finally {

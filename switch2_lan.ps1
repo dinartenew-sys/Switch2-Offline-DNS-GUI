@@ -10,7 +10,7 @@ param(
     # The profile address and subnet to apply. Defaults keep older command lines
     # (and the historical 192.168.77.1/24 profile) working unchanged.
     [string]$TargetIp = '192.168.77.1',
-    [ValidateRange(8, 30)]
+    [ValidateRange(16, 30)]
     [int]$TargetPrefix = 24,
     [switch]$Elevated
 )

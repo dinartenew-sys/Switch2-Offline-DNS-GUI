@@ -1204,7 +1204,8 @@ class SwitchGui:
                 return
         self.firewall_action = action
         self.firewall_status.configure(text="Waiting for Windows…", fg=AMBER)
-        self.work("firewall", lambda: run_firewall(action, self.log, interface_alias=interface_alias))
+        self.work("firewall", lambda: run_firewall(
+            action, self.log, interface_alias=interface_alias, local_ip=self.host, remote_ip=self.switch_ip))
 
     def finish(self, operation, result):
         self.pending.remove(operation)

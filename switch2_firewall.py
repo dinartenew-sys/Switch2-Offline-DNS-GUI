@@ -18,11 +18,15 @@ ERRORS = {
 }
 
 
-def run_firewall(action: str, log: Callable[[str], None], *, interface_alias: str | None = None) -> bool:
+def run_firewall(action: str, log: Callable[[str], None], *, interface_alias: str | None = None,
+                 local_ip: str | None = None, remote_ip: str | None = None) -> bool:
     """Add or remove only the GUI-managed rules, returning whether it succeeded.
 
     interface_alias ties new rules to one adapter (dual-network mode), so the
     listeners are never reachable through the internet-connected adapter.
+    local_ip/remote_ip are the LAN profile's PC and Switch addresses the new rules
+    allow; when omitted the helper uses the historical 192.168.77.1 / 192.168.77.2.
+    Remove works by rule name, so it needs neither.
     """
     if action not in {"add", "remove"}:
         raise ValueError(f"Unsupported firewall action: {action}")
@@ -34,8 +38,13 @@ def run_firewall(action: str, log: Callable[[str], None], *, interface_alias: st
     try:
         # The firewall helper writes in the Windows code page, not UTF-8.
         arguments = ["-Action", action]
-        if action == "add" and interface_alias:
-            arguments += ["-InterfaceAlias", interface_alias]
+        if action == "add":
+            if local_ip:
+                arguments += ["-LocalAddress", local_ip]
+            if remote_ip:
+                arguments += ["-RemoteAddress", remote_ip]
+            if interface_alias:
+                arguments += ["-InterfaceAlias", interface_alias]
         result = run_helper(__file__, *arguments, encoding=None)
     except OSError as error:
         log(f"Could not start the firewall helper: {error}")

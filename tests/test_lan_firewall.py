@@ -155,6 +155,17 @@ class LanTests(unittest.TestCase):
                          [("Ethernet", True), ("USB Ethernet", False)])
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_apply_passes_the_lan_profile_to_the_helper(self):
+        messages = []
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(0)) as helper:
+            self.assertEqual(run_lan("apply", ADAPTER_ID, messages.append, target_ip="10.0.0.1", prefix=30),
+                             "ready")
+        args = helper.call_args.args[1:]
+        self.assertEqual(args[args.index("-TargetIp") + 1], "10.0.0.1")
+        self.assertEqual(args[args.index("-TargetPrefix") + 1], "30")
+        self.assertIn("10.0.0.1/30", messages[-1])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
     def test_apply_to_the_internet_adapter_is_refused(self):
         messages = []
         with mock.patch("switch2_lan.run_helper", return_value=helper_result(42)):
@@ -182,6 +193,20 @@ class FirewallTests(unittest.TestCase):
         self.assertEqual(calls[0], ("-Action", "add", "-InterfaceAlias", "USB Ethernet"))
         self.assertEqual(calls[1], ("-Action", "remove"))
         self.assertIn("on USB Ethernet only", messages[1])
+
+    @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
+    def test_add_scopes_the_rules_to_the_lan_profile(self):
+        calls = []
+
+        def fake_helper(script, *args, **kwargs):
+            calls.append(args)
+            return helper_result(0)
+
+        with mock.patch("switch2_firewall.run_helper", side_effect=fake_helper):
+            self.assertTrue(run_firewall("add", lambda line: None, local_ip="10.0.0.1", remote_ip="10.0.0.2"))
+            self.assertTrue(run_firewall("remove", lambda line: None, local_ip="10.0.0.1", remote_ip="10.0.0.2"))
+        self.assertEqual(calls[0], ("-Action", "add", "-LocalAddress", "10.0.0.1", "-RemoteAddress", "10.0.0.2"))
+        self.assertEqual(calls[1], ("-Action", "remove"))
 
     @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
     def test_add_reports_success(self):

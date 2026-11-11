@@ -94,6 +94,27 @@ def _has_backup(adapter_id: str) -> bool | None:
     return True
 
 
+def any_backup_saved() -> bool | None:
+    """Whether any adapter still holds the LAN profile with a previous-settings backup.
+
+    Read-only. None means Windows could not be read, which callers treat as "maybe".
+    """
+    if os.name != "nt":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\CivSwitchLan", 0,
+            winreg.KEY_QUERY_VALUE | winreg.KEY_WOW64_64KEY,
+        ) as key:
+            return winreg.QueryInfoKey(key)[1] > 0
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+
+
 def list_lan_adapters() -> tuple[LanAdapter, ...]:
     """Read current wired adapter choices without requesting elevation."""
     if os.name != "nt":
