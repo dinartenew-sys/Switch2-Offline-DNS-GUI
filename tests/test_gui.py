@@ -204,7 +204,7 @@ class MainWindowTests(unittest.TestCase):
         self.gui.test()
         self.wait_until_idle()
         self.assertEqual(self.gui.check_status["text"], "PC self-test passed")
-        self.wait_until(lambda: "Wired test confirmed" in self.gui.log_view.get("1.0", "end"))
+        self.wait_until(lambda: "Connection test confirmed" in self.gui.log_view.get("1.0", "end"))
 
         self.gui.stop()
         self.wait_until_idle()
@@ -689,6 +689,36 @@ class MainWindowTests(unittest.TestCase):
         self.assertIn("backup is still available", dialog.feedback["text"])
         self.gui.dismiss_lan_settings()
         self.wait_until_idle()
+
+    def restore_with_firewall_rules(self, rules_active, lan_result="ready", action="restore"):
+        app = load_gui()
+        self.replace(app, "run_lan", lambda action, adapter_id, log, **options: lan_result)
+        dialog = self.open_lan_with_two_adapters()
+        self.wait_until_idle()
+        self.gui.firewall_rules_active = rules_active
+        self.firewall_calls.clear()
+        dialog.choice.current(1)
+        dialog.submit(action)
+        self.wait_until(lambda: "lan" not in self.gui.pending)
+        self.wait_until(lambda: "firewall" not in self.gui.pending)
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
+        return [call for call, _alias in self.firewall_calls]
+
+    def test_a_successful_restore_also_removes_the_firewall_rules(self):
+        self.assertEqual(self.restore_with_firewall_rules(True), ["remove"])
+        self.assertIn("Removing the app's firewall rules too", self.gui.log_view.get("1.0", "end"))
+        self.assertEqual(self.gui.firewall_status["text"], "Firewall rules removed.")
+
+    def test_restore_removes_rules_whose_state_could_not_be_read(self):
+        self.assertEqual(self.restore_with_firewall_rules(None), ["remove"])
+
+    def test_restore_leaves_the_firewall_alone_when_no_rules_are_installed(self):
+        self.assertEqual(self.restore_with_firewall_rules(False), [])
+
+    def test_a_failed_restore_or_an_apply_keeps_the_firewall_rules(self):
+        self.assertEqual(self.restore_with_firewall_rules(True, lan_result="failed"), [])
+        self.assertEqual(self.restore_with_firewall_rules(True, action="apply"), [])
 
     def test_dual_network_restore_touches_only_the_offline_adapter(self):
         app = load_gui()

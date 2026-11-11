@@ -64,7 +64,7 @@ Exit 36 means any restore failure, so it must never trigger a cleanup. Only exit
 If the app doesn't run with admin privileges from startup, Windows UAC prompts can hang the GUI. **Solution**: Add admin check at startup using `ctypes.windll.shell32.IsUserAnAdmin()` and request elevation early. Never try to request elevation for individual operations mid-session.
 
 ### Firewall rules
-"Add firewall rules" opens the listener ports set in Advanced settings (`-DnsPort`/`-HttpPort`); the rule names stay fixed so Remove always finds them. Ports, the network mode and Strict offline mode cannot change while rules are installed or the server runs.
+"Add firewall rules" opens the listener ports set in Advanced settings (`-DnsPort`/`-HttpPort`); the rule names stay fixed so Remove always finds them. Ports, the network mode and Strict offline mode cannot change while rules are installed or the server runs. A successful Restore also removes the rules (`remove_firewall_after_restore()`), unless they are confirmed absent; Restore is only possible with the server stopped.
 
 ### Offline checks (fail closed)
 `required_checks_problem()` in the main window is the single rule: Ethernet, Default routes and Isolation must each read "pass" from a fresh read; unknown, warn or a missing row refuses. The injector always applies it and then `check_target_route()` (the real Windows route to the console) and binds/pins the socket to the offline adapter. Strict offline mode applies it to Start server and to the watchdog in both modes. DNS refusals are not isolation evidence; never word them as if they were.
