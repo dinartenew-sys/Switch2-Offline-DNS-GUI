@@ -19,6 +19,8 @@ from unittest import mock
 APP_FOLDER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP_FOLDER))
 
+from support import free_port  # noqa: E402
+
 WINDOWS = os.name == "nt"
 SETUP_OK = (("Ethernet", "pass", ""), ("Default routes", "pass", ""), ("Isolation", "pass", ""),
             ("Firewall", "pass", ""))
@@ -38,12 +40,6 @@ def load_gui():
     with mock.patch.object(ctypes.windll.shell32, "IsUserAnAdmin", return_value=1):
         loader.exec_module(module)
     return module
-
-
-def free_port(kind):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 @unittest.skipUnless(WINDOWS, "the GUI is Windows-only")

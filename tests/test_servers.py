@@ -4,7 +4,6 @@
 Run from the app folder:  python -m unittest discover -s tests
 """
 import socket
-import struct
 import sys
 import unittest
 from pathlib import Path
@@ -13,17 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from switch2_offline_dns_http import Responders  # noqa: E402
 from switch2_servers import describe  # noqa: E402
-
-
-def query(name, qtype=1, txid=b"\x12\x34"):
-    question = b"".join(bytes([len(p)]) + p for p in name.encode("ascii").split(b"."))
-    return txid + struct.pack("!HHHHH", 0x0100, 1, 0, 0, 0) + question + b"\x00" + struct.pack("!HH", qtype, 1)
-
-
-def free_port(kind):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+from support import free_port, query  # noqa: E402
 
 
 class DescribeTests(unittest.TestCase):
