@@ -34,9 +34,11 @@ from switch2_dialogs import (
 from switch2_theme_enhanced import CHIP_BG, NOTICE_BG, PILL, SELECTION, TIMESTAMP
 from switch2_config import DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, load_profile
 from switch2_firewall import run_firewall
-from switch2_lan import list_lan_adapters, run_lan
+from switch2_lan import any_backup_saved, list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
-from switch2_preflight import check_ethernet, check_isolation, read_lan_ipv4, run_preflight
+from switch2_preflight import (
+    check_ethernet, check_isolation, check_target_route, read_lan_ipv4, run_preflight,
+)
 from switch2_self_test import run_checks
 from switch2_servers import describe
 from switch2_link import start_link_watch
@@ -130,6 +132,9 @@ class SwitchGui:
         # and to tell whether any GUI firewall rule is still present.
         self.setup_results = {}
         self.firewall_rules_active = None
+        # Whether Windows still holds a previous-settings backup (the profile is applied
+        # somewhere); None until read, or when the read fails.
+        self.backup_saved = None
         # Set when a Setup check is asked for while one is still reading Windows.
         self.setup_refresh_queued = False
 
@@ -350,8 +355,13 @@ class SwitchGui:
                 raise RuntimeError(f"Offline check failed ({name}: {state}). {detail} "
                                    "Confirm the console LAN, default routes, forwarding, "
                                    "ICS and bridge settings; retry only when checks pass.")
+        # A private target on the right subnet is not enough: confirm Windows would
+        # really use the offline adapter, and pin the connection to it.
+        route, detail, interface_index = check_target_route(self.host, self.prefix, target)
+        if route != "pass":
+            raise RuntimeError(f"Offline check failed (Route to {target}: {route}). {detail}")
         # These are read-only software checks, not absolute proof of physical isolation.
-        return True
+        return interface_index
 
     def check_injector(self):
         if self.closing or self.pending & {"inject_check", "inject_send", "lan", "renew", "firewall"}:
@@ -365,10 +375,10 @@ class SwitchGui:
 
         def task():
             try:
-                self.verify_injector_isolation(host)
+                interface_index = self.verify_injector_isolation(host)
                 if self.inject_cancel.is_set():
                     raise InjectionCancelled("Operation cancelled.")
-                ready = check_loader(host, port)
+                ready = check_loader(host, port, source=self.host, interface_index=interface_index)
                 if ready:
                     return True, f"TCP {host}:{port} accepted a connection (loader identity not verified)."
                 return False, f"No TCP listener reachable at {host}:{port}. Open CivSwitch first."
@@ -411,12 +421,13 @@ class SwitchGui:
         def task():
             sending = False
             try:
-                self.verify_injector_isolation(host)
+                interface_index = self.verify_injector_isolation(host)
                 if self.inject_cancel.is_set():
                     raise InjectionCancelled("Operation cancelled.")
                 sending = True
                 return True, send_js(host, port, path, payload_bytes=payload,
-                                     cancelled=self.inject_cancel)
+                                     cancelled=self.inject_cancel, source=self.host,
+                                     interface_index=interface_index)
             except (OSError, RuntimeError, InjectionCancelled, ValueError) as exc:
                 # Before the send starts, nothing can have reached the console.
                 if not sending:
@@ -608,11 +619,22 @@ class SwitchGui:
             return
         server_off = self.responders is None and not (self.pending & {"start", "stop"})
         firewall_clear = self.firewall_rules_active is False
-        lan_clear = not (self.lan_ipv4 is not None and self.lan_ipv4.ip == self.host)
-        if server_off and firewall_clear and lan_clear and self.lan_dialog is None and not self.pending:
+        if not (server_off and firewall_clear and self.lan_dialog is None and not self.pending):
+            self.cleanup_banner.grid_remove()
+            return
+        # "All clear" needs a confirmed reading: a failed Windows read must never look
+        # like a cleared profile.
+        lan_known = self.lan_ipv4 is not None and self.backup_saved is not None
+        if lan_known and self.lan_ipv4.ip != self.host and self.backup_saved is False:
             self.cleanup_banner.configure(
                 text="All clear \u2014 server stopped, no GUI firewall rules installed, and the "
-                     "Ethernet profile is not applied. Safe to reconnect your normal network."
+                     "Ethernet profile is not applied. Safe to reconnect your normal network.", fg=ACCENT
+            )
+            self.cleanup_banner.grid()
+        elif not lan_known:
+            self.cleanup_banner.configure(
+                text="Unable to verify Ethernet settings, so the app cannot confirm the profile is removed. "
+                     "Click Refresh, or open CIVSWITCH LAN settings to check.", fg=AMBER
             )
             self.cleanup_banner.grid()
         else:
@@ -672,6 +694,9 @@ class SwitchGui:
             elif kind == "firewall_state":
                 if value is not None:
                     self.firewall_rules_active = bool(value)
+                self.refresh_cleanup_banner()
+            elif kind == "backup_state":
+                self.backup_saved = value
                 self.refresh_cleanup_banner()
             elif kind == "link":
                 self.link_changed(value)
@@ -821,13 +846,20 @@ class SwitchGui:
         adapter_id = self.lan_adapter_id
         read_at = monotonic()
         firewall_interface = self.offline_adapter_name() if self.dual_network else None
-        self.work("preflight", lambda: run_preflight(
-            self.host, self.switch_ip, adapter_id=adapter_id, prefix=self.prefix,
-            dual_network=self.dual_network,
-            firewall_interface=firewall_interface,
-            on_ipv4=lambda state: self.events.put(("ipv4", (generation, read_at, state))),
-            on_firewall=lambda present: self.events.put(("firewall_state", present)),
-        ))
+        dual_network = self.dual_network
+
+        def check():
+            rows = run_preflight(
+                self.host, self.switch_ip, adapter_id=adapter_id, prefix=self.prefix,
+                dual_network=dual_network,
+                firewall_interface=firewall_interface,
+                on_ipv4=lambda state: self.events.put(("ipv4", (generation, read_at, state))),
+                on_firewall=lambda present: self.events.put(("firewall_state", present)),
+            )
+            self.events.put(("backup_state", any_backup_saved()))
+            return rows
+
+        self.work("preflight", check)
 
     def link_changed(self, is_up):
         if self.link_refresh_timer is not None:

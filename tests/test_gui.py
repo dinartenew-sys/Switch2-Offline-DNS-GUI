@@ -118,6 +118,9 @@ class MainWindowTests(unittest.TestCase):
         self.replace(app, "check_isolation",
                      lambda host: self.isolation_results.pop(0) if len(self.isolation_results) > 1
                      else self.isolation_results[0])
+        self.replace(app, "check_target_route", lambda host, prefix, target: ("pass", "direct", None))
+        self.backup_saved = False
+        self.replace(app, "any_backup_saved", lambda: self.backup_saved)
         self.replace(app.SwitchGui, "_open_session_log", lambda gui: (None, None))
         self.replace(app, "build_id", lambda: BUILD_ID)
         # A hidden window cannot take the modal grab.
@@ -324,6 +327,32 @@ class MainWindowTests(unittest.TestCase):
         dialog.dual_var.set(True)
         dialog.apply()
         self.assertTrue(self.gui.dual_network)
+
+    def show_clear_state(self, lan_state, backup):
+        self.gui.firewall_rules_active = False
+        self.gui.lan_ipv4 = lan_state
+        self.gui.backup_saved = backup
+        self.gui.refresh_cleanup_banner()
+        return self.gui.cleanup_banner["text"] if self.gui.cleanup_banner.winfo_manager() else ""
+
+    def test_all_clear_needs_a_confirmed_lan_reading(self):
+        # Finding 8: an unknown LAN state used to show "Safe to reconnect".
+        from switch2_preflight import LanIPv4Status
+
+        restored = LanIPv4Status(ADAPTER_ID.lower(), "Ethernet", "192.168.0.10", "192.168.0.1", True)
+        self.assertIn("All clear", self.show_clear_state(restored, False))
+        self.assertIn("Unable to verify Ethernet settings", self.show_clear_state(None, False))
+        self.assertIn("Unable to verify Ethernet settings", self.show_clear_state(restored, None))
+        self.assertEqual(self.show_clear_state(restored, True), "")
+
+    def test_injector_refuses_when_the_route_to_the_switch_is_not_the_offline_adapter(self):
+        app = load_gui()
+        self.replace(app, "check_target_route", lambda host, prefix, target: (
+            "fail", "Windows would reach 127.0.0.1 through VPN.", None))
+        self.gui.check_injector()
+        self.wait_until_idle()
+        self.wait_until(lambda: "Route to 127.0.0.1: fail" in self.gui.log_view.get("1.0", "end"))
+        self.assertEqual(self.gui.inject_status["text"], "CHECK FAILED")
 
     def test_dual_network_mode_ties_firewall_rules_to_the_offline_adapter(self):
         from switch2_preflight import LanIPv4Status

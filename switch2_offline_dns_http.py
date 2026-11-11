@@ -203,6 +203,11 @@ class DiagnosticTCPServer(ExclusiveAddressServer, ClientRestriction, socketserve
     request_queue_size = 32
 
 
+CLI_BIND_NETWORKS = tuple(ipaddress.IPv4Network(cidr) for cidr in (
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8',
+))
+
+
 class Responders:
     def __init__(self, host, dns_port, http_port, log, *, allowed_client_ips=None, on_activity=None,
                  recognize_switch1=True, diagnostic_ports=DIAGNOSTIC_PORTS, on_blocked=None):
@@ -275,8 +280,14 @@ def main():
     parser.add_argument('--no-diagnostics', action='store_true',
                          help='Skip the extra listen-only ports used to confirm nothing else is reached')
     args = parser.parse_args()
-    if not ipaddress.ip_address(args.host).is_private and args.host != '127.0.0.1':
-        parser.error('Bind to a private/local IPv4 address only')
+    try:
+        bind_address = ipaddress.IPv4Address(args.host)
+    except ValueError:
+        parser.error('Give a concrete IPv4 address for --host')
+    # is_private alone also accepts 0.0.0.0, which binds every adapter, so require a
+    # concrete address in an ordinary private LAN range or loopback.
+    if bind_address.is_unspecified or not any(bind_address in network for network in CLI_BIND_NETWORKS):
+        parser.error('Bind to one concrete private LAN or loopback IPv4 address (not 0.0.0.0)')
     try:
         responders = Responders(
             args.host, args.dns_port, args.http_port, lambda line: print(line, flush=True),

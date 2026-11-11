@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from switch2_preflight import (  # noqa: E402
-    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _isolation,
+    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _isolation, _target_route,
 )
 
 HOST, SWITCH = "192.168.77.1", "192.168.77.2"
@@ -139,3 +139,43 @@ class IsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _route(index=7, source=HOST, next_hop="0.0.0.0", extra=()):
+    addresses = [{"ip": HOST, "prefix": 24, "index": 7, "alias": "Ethernet"},
+                 {"ip": "192.168.0.20", "prefix": 24, "index": 9, "alias": "WiFi"}, *extra]
+    return {"source_ip": source, "index": index, "alias": "Ethernet" if index == 7 else "VPN",
+            "destination": "192.168.77.0/24", "next_hop": next_hop, "addresses": addresses}
+
+
+class TargetRouteTests(unittest.TestCase):
+    def test_direct_route_on_the_offline_adapter_passes_with_its_index(self):
+        self.assertEqual(_target_route(_route(), HOST, 24, SWITCH)[::2], ("pass", 7))
+
+    def test_overlapping_subnet_on_another_adapter_fails(self):
+        overlap = ({"ip": "192.168.77.50", "prefix": 24, "index": 9, "alias": "WiFi"},)
+        state, detail, index = _target_route(_route(extra=overlap), HOST, 24, SWITCH)
+        self.assertEqual((state, index), ("fail", None))
+        self.assertIn("WiFi also has an address in the Switch's subnet", detail)
+
+    def test_wider_subnet_elsewhere_that_contains_the_switch_fails(self):
+        wide = ({"ip": "192.168.0.5", "prefix": 16, "index": 12, "alias": "Hotspot"},)
+        self.assertEqual(_target_route(_route(extra=wide), HOST, 24, SWITCH)[0], "fail")
+
+    def test_more_specific_route_through_a_vpn_fails(self):
+        state, detail, _ = _target_route(_route(index=21, source="10.8.0.2"), HOST, 24, SWITCH)
+        self.assertEqual(state, "fail")
+        self.assertIn("through VPN from 10.8.0.2", detail)
+
+    def test_route_through_a_gateway_fails(self):
+        self.assertEqual(_target_route(_route(next_hop="192.168.77.254"), HOST, 24, SWITCH)[0], "fail")
+
+    def test_missing_route_is_unknown(self):
+        data = _route()
+        data["index"] = data["source_ip"] = None
+        self.assertEqual(_target_route(data, HOST, 24, SWITCH)[0], "unknown")
+
+    def test_profile_address_missing_fails(self):
+        data = _route()
+        data["addresses"] = data["addresses"][1:]
+        self.assertEqual(_target_route(data, HOST, 24, SWITCH)[0], "fail")

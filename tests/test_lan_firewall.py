@@ -239,6 +239,25 @@ class LanHelperRecoveryTests(unittest.TestCase):
         self.assertEqual(self.conflict(True, [("192.168.77.1", 16)]), "False")
 
 
+@unittest.skipUnless(WINDOWS, "PowerShell is Windows-only")
+class AdapterHelperGuidTests(unittest.TestCase):
+    """Test-SameAdapterId from switch2_adapter.ps1 (finding 6)."""
+
+    SCRIPT = Path(__file__).resolve().parent.parent / "switch2_adapter.ps1"
+
+    def same(self, interface_id, expected=ADAPTER_ID):
+        return run_ps_functions(self.SCRIPT, ["Test-SameAdapterId"],
+                                f"Test-SameAdapterId '{interface_id}' ([Guid]'{expected}')")
+
+    def test_braced_and_plain_forms_both_match(self):
+        self.assertEqual(self.same("{" + ADAPTER_ID + "}"), "True")
+        self.assertEqual(self.same(ADAPTER_ID.lower()), "True")
+
+    def test_another_adapter_and_junk_do_not_match(self):
+        self.assertEqual(self.same("{" + OTHER_ID + "}"), "False")
+        self.assertEqual(self.same("Loopback Pseudo-Interface 1"), "False")
+
+
 class FirewallTests(unittest.TestCase):
     def test_unknown_firewall_action_is_rejected(self):
         with self.assertRaises(ValueError):

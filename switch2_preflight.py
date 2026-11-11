@@ -327,6 +327,81 @@ def _dual_network_routes(found, offline_name, unreadable):
     return "pass", "No default routes found; the offline adapter cannot reach the internet."
 
 
+# Which interface and source address Windows would use for the console's address,
+# plus every IPv4 address on the PC so an overlapping subnet elsewhere can be spotted.
+TARGET_ROUTE_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$found = @(Find-NetRoute -RemoteIPAddress '__TARGET__')
+$source = $found | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' } | Select-Object -First 1
+$route = $found | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
+$addresses = foreach ($address in Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore) {
+    [pscustomobject]@{
+        ip = $address.IPAddress
+        prefix = [int]$address.PrefixLength
+        index = [int]$address.InterfaceIndex
+        alias = $address.InterfaceAlias
+    }
+}
+ConvertTo-Json -InputObject @([pscustomobject]@{
+    source_ip = if ($source) { $source.IPAddress } else { $null }
+    index = if ($route) { [int]$route.InterfaceIndex } else { $null }
+    alias = if ($route) { $route.InterfaceAlias } else { $null }
+    destination = if ($route) { $route.DestinationPrefix } else { $null }
+    next_hop = if ($route) { $route.NextHop } else { $null }
+    addresses = @($addresses | Where-Object { $null -ne $_ })
+}) -Depth 4 -Compress
+"""
+
+
+def _target_route(data, host, prefix, target):
+    """Pure check that Windows reaches `target` directly from `host` on the offline adapter.
+
+    Returns (state, detail, interface_index); the index is set only on a pass, for
+    binding the connection to that interface. A private target or a matching subnet
+    alone is not enough: an overlapping subnet or a more specific route (a VPN, say)
+    elsewhere can make Windows pick another adapter.
+    """
+    target_address = ipaddress.IPv4Address(target)
+    addresses = data.get("addresses") or ()
+    owners = [row for row in addresses if row.get("ip") == host]
+    if len(owners) != 1:
+        return "fail", f"{host} is not on exactly one adapter, so the route to {target} cannot be confirmed.", None
+    offline = owners[0]
+    offline_network = ipaddress.IPv4Network(f"{host}/{prefix}", strict=False)
+    overlapping = set()
+    for row in addresses:
+        if row.get("index") == offline["index"] or not row.get("ip"):
+            continue
+        network = ipaddress.IPv4Network(f"{row['ip']}/{row['prefix']}", strict=False)
+        if target_address in network or network.overlaps(offline_network):
+            overlapping.add(row.get("alias") or str(row.get("index")))
+    if overlapping:
+        names = ", ".join(sorted(overlapping)[:3])
+        return "fail", (f"{names} also has an address in the Switch's subnet, so Windows could send to "
+                        f"{target} through it. Disconnect it or change the LAN profile."), None
+    if data.get("index") is None or data.get("source_ip") is None:
+        return "unknown", f"Windows did not report a route to {target}.", None
+    if data["index"] != offline["index"] or data["source_ip"] != host:
+        via = data.get("alias") or f"interface {data['index']}"
+        return "fail", (f"Windows would reach {target} through {via} from {data['source_ip']}, not from "
+                        f"{host} on {offline.get('alias')}. Check for a VPN or another adapter's route."), None
+    if data.get("next_hop") not in ("0.0.0.0", None, ""):
+        return "fail", f"Windows would send traffic for {target} through the gateway {data['next_hop']}.", None
+    return "pass", f"{target} is reached directly from {host} on {offline.get('alias')}.", offline["index"]
+
+
+def check_target_route(host, prefix, target):
+    """Read-only: confirm the route to the console immediately before connecting to it."""
+    if os.name != "nt":
+        return "unknown", "Route checks are available on Windows.", None
+    try:
+        target = str(ipaddress.IPv4Address(target))
+        data = _read_json(TARGET_ROUTE_SCRIPT.replace("__TARGET__", target), single=True, timeout=8)
+        return _target_route(data, host, prefix, target)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return "unknown", f"Unable to read the Windows route to {target}.", None
+
+
 def _isolation(data, offline_name=None):
     """Pure check of the isolation read: forwarding, the router flag and connection sharing."""
     problems = []

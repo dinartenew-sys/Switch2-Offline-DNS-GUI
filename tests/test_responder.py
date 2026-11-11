@@ -105,3 +105,35 @@ class LiveLoopbackTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CommandLineBindTests(unittest.TestCase):
+    def parse(self, host):
+        import contextlib
+        import io
+        from unittest import mock
+
+        import switch2_offline_dns_http
+
+        with mock.patch.object(sys, "argv", ["responder", "--host", host]), \
+                mock.patch.object(switch2_offline_dns_http, "Responders", side_effect=OSError("stop here")), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return switch2_offline_dns_http.main()
+            except SystemExit as exit:
+                return exit.code
+
+    def test_wildcard_and_public_addresses_are_refused(self):
+        # Finding 9: 0.0.0.0 counts as "private" to ipaddress but binds every adapter.
+        for host in ("0.0.0.0", "8.8.8.8", "169.254.1.1", "::1", "not-an-ip"):
+            with self.subTest(host=host):
+                self.assertEqual(self.parse(host), 2)
+
+    def test_concrete_private_and_loopback_addresses_are_accepted(self):
+        for host in ("192.168.77.1", "10.0.0.1", "172.16.0.1", "127.0.0.1"):
+            with self.subTest(host=host):
+                self.assertEqual(self.parse(host), 1)  # reached the (faked) bind
+
+
+if __name__ == "__main__":
+    unittest.main()
