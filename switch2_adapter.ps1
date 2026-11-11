@@ -28,11 +28,18 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 12
 }
 
+# .NET reports NetworkInterface.Id with braces ({...}) while the app passes the plain
+# form, so compare the parsed GUID values; a string compare never matches.
+function Test-SameAdapterId([string]$InterfaceId, [Guid]$Expected) {
+    $parsed = [Guid]::Empty
+    return [Guid]::TryParse($InterfaceId, [ref]$parsed) -and $parsed -eq $Expected
+}
+
 # Defense in depth: refuse to touch the adapter currently holding the Switch 2
 # profile address, even if the caller's own adapter list were somehow stale.
-function Test-HoldsProfileAddress([string]$TargetId) {
+function Test-HoldsProfileAddress([Guid]$TargetId) {
     foreach ($iface in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-        if ($iface.Id -ne $TargetId) { continue }
+        if (-not (Test-SameAdapterId $iface.Id $TargetId)) { continue }
         foreach ($addr in $iface.GetIPProperties().UnicastAddresses) {
             if ($addr.Address.ToString() -eq $ProfileIp) { return $true }
         }
@@ -54,7 +61,7 @@ try {
     catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { exit 64 }
 
-    if (Test-HoldsProfileAddress $id) {
+    if (Test-HoldsProfileAddress $AdapterId) {
         Write-Detail "Refused: the selected adapter currently holds the $ProfileIp Switch 2 profile address."
         exit 65
     }

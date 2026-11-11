@@ -84,26 +84,35 @@ class MainWindowTests(unittest.TestCase):
             self.probes.append(address)
             return self.switch_answers.is_set()
 
+        self.setup_rows = [SETUP_OK]
+
         def fake_setup_check(*args, **kwargs):
             self.setup_checks += 1
             self.hold_setup_check.wait(10)
-            return SETUP_OK
+            return self.setup_rows.pop(0) if len(self.setup_rows) > 1 else self.setup_rows[0]
 
         self.firewall_calls = []
 
-        def fake_firewall(action, log, interface_alias=None, local_ip=None, remote_ip=None):
+        def fake_firewall(action, log, interface_alias=None, local_ip=None, remote_ip=None, **ports):
+            self.firewall_ports.append(ports)
             self.firewall_calls.append((action, interface_alias))
             self.firewall_scopes.append((local_ip, remote_ip))
             self.hold_firewall.wait(10)
             return True
 
         self.firewall_scopes = []
+        self.firewall_ports = []
         # Never read or write the real ~/.switch2_prefs.json from a test.
         import switch2_config
         prefs_folder = tempfile.TemporaryDirectory()
         self.addCleanup(prefs_folder.cleanup)
         self.prefs_file = Path(prefs_folder.name, "prefs.json")
         self.replace(switch2_config, "PREFS_FILE", self.prefs_file)
+        # History, the payload library and logs go to app data; keep them in the temp folder too.
+        self.app_data = Path(prefs_folder.name, "appdata")
+        environment = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.app_data)})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.profile_applied = False
         self.replace(switch2_dialogs, "any_backup_saved", lambda: self.profile_applied)
 
@@ -118,6 +127,9 @@ class MainWindowTests(unittest.TestCase):
         self.replace(app, "check_isolation",
                      lambda host: self.isolation_results.pop(0) if len(self.isolation_results) > 1
                      else self.isolation_results[0])
+        self.replace(app, "check_target_route", lambda host, prefix, target: ("pass", "direct", None))
+        self.backup_saved = False
+        self.replace(app, "any_backup_saved", lambda: self.backup_saved)
         self.replace(app.SwitchGui, "_open_session_log", lambda gui: (None, None))
         self.replace(app, "build_id", lambda: BUILD_ID)
         # A hidden window cannot take the modal grab.
@@ -248,6 +260,482 @@ class MainWindowTests(unittest.TestCase):
         self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING")
         self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
         self.assertIn("Stopping the server", self.gui.log_view.get("1.0", "end"))
+
+    def test_watchdog_stops_the_server_when_isolation_cannot_be_confirmed(self):
+        # Finding 3: unknown, warn, and a failed check all stop the server, like startup.
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 0.05)
+        self.gui.dual_network = True
+
+        def broken(host):
+            raise OSError("read failed")
+
+        for second in (("unknown", "Unable to read."), ("warn", "Sharing state unknown."), broken):
+            with self.subTest(second=second):
+                if callable(second):
+                    results = iter([lambda host: ("pass", "ok"), broken])
+                    self.replace(app, "check_isolation", lambda host: next(results)(host))
+                else:
+                    self.isolation_results = [("pass", "ok"), second]
+                self.gui.start()
+                self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING")
+                self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+                self.assertIn("Stopping the server", self.gui.log_view.get("1.0", "end"))
+
+    def test_watchdog_failure_during_a_manual_stop_starts_no_second_stop(self):
+        # Finding 5: a second stop worker used to raise KeyError and halt event processing.
+        stops = []
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        real_close = self.gui.responders.close
+        release = threading.Event()
+
+        def slow_close():
+            stops.append(1)
+            release.wait(10)
+            real_close()
+
+        self.gui.responders.close = slow_close
+        self.gui.stop()
+        self.gui.events.put(("finished", ("isolation", ("fail", "forwarding is enabled"))))
+        self.gui.pending.add("isolation")
+        self.wait_until(lambda: "isolation" not in self.gui.pending)
+        release.set()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertEqual(stops, [1])
+        # The event loop is still alive: a later log line still reaches the window.
+        self.gui.log("still processing")
+        self.wait_until(lambda: "still processing" in self.gui.log_view.get("1.0", "end"))
+
+    def test_network_mode_cannot_change_while_the_server_runs(self):
+        # Finding 4: the running server keeps the checks of the mode it started in.
+        self.gui.firewall_rules_active = False
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        dialog = self.open_advanced()
+        dialog.dual_var.set(True)
+        dialog.apply()
+        self.assertFalse(self.gui.dual_network)
+        self.assertIn("Stop the server first", dialog.feedback["text"])
+        dialog.dismiss()
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def test_network_mode_change_waits_for_the_firewall_rules_to_be_removed(self):
+        for active, expected in ((True, "Remove the firewall rules first"), (None, "has not confirmed")):
+            with self.subTest(active=active):
+                self.gui.firewall_rules_active = active
+                dialog = self.open_advanced()
+                dialog.dual_var.set(True)
+                dialog.apply()
+                self.assertFalse(self.gui.dual_network)
+                self.assertIn(expected, dialog.feedback["text"])
+                dialog.dismiss()
+        self.gui.firewall_rules_active = False
+        dialog = self.open_advanced()
+        dialog.dual_var.set(True)
+        dialog.apply()
+        self.assertTrue(self.gui.dual_network)
+
+    def test_strict_offline_refuses_to_start_on_a_fresh_warning(self):
+        self.gui.strict_offline = True
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6 on Ethernet."),
+                            ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
+        before = self.setup_checks
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "START FAILED")
+        self.assertGreater(self.setup_checks, before)  # a fresh read, not the cached rows
+        self.wait_until(lambda: "Strict offline: Default routes is CHECK" in self.gui.log_view.get("1.0", "end"))
+
+    def test_strict_offline_treats_a_missing_check_as_a_refusal(self):
+        self.gui.strict_offline = True
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "pass", ""))]
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "START FAILED")
+        self.wait_until(lambda: "Isolation is UNKNOWN" in self.gui.log_view.get("1.0", "end"))
+
+    def test_strict_offline_watchdog_runs_in_direct_cable_mode_and_stops_on_unknown(self):
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 0.05)
+        self.gui.strict_offline = True
+        unreadable = (("Ethernet", "pass", ""), ("Default routes", "unknown", "Unable to read IPv6."),
+                      ("Isolation", "pass", ""), ("Firewall", "pass", ""))
+        self.setup_rows = [SETUP_OK, unreadable]
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING")
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertIn("could not confirm isolation: Default routes: Unable to read IPv6.",
+                      self.gui.log_view.get("1.0", "end"))
+
+    def test_without_strict_offline_direct_cable_mode_keeps_its_old_start(self):
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6 on Ethernet."),
+                            ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
+        self.gui.start()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.status["text"], "SERVER RUNNING")
+        self.assertIsNone(self.gui.isolation_timer)
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def test_strict_offline_setting_is_saved_and_locked_while_running(self):
+        dialog = self.open_advanced()
+        dialog.strict_var.set(True)
+        dialog.apply()
+        self.assertTrue(self.gui.strict_offline)
+        self.assertTrue(json.loads(self.prefs_file.read_text(encoding="utf-8"))["settings"]["strict_offline"])
+        self.assertIn("Strict offline", self.gui.mode_label["text"])
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        dialog = self.open_advanced()
+        dialog.strict_var.set(False)
+        dialog.apply()
+        self.assertTrue(self.gui.strict_offline)
+        self.assertIn("Stop the server first", dialog.feedback["text"])
+        dialog.dismiss()
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def payload_file(self, text="log('hi')"):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        payload = Path(folder.name, "test.js")
+        payload.write_text(text, encoding="utf-8")
+        return payload
+
+    def history(self, demo=False):
+        from switch2_history import load_records
+        return load_records(demo=demo)
+
+    def send_and_wait(self, payload, *, confirm=True):
+        app = load_gui()
+        questions = []
+        self.replace(app.messagebox, "askyesno", lambda title, message, **kwargs: questions.append(message) or confirm)
+        self.gui.inject_payload_path.set(str(payload))
+        self.gui.send_payload()
+        self.wait_until_idle()
+        return questions
+
+    def test_send_confirms_the_exact_digest_and_records_the_attempt(self):
+        import hashlib
+
+        from switch2_demo import LoopbackLoader
+
+        loader = LoopbackLoader().start()
+        self.addCleanup(loader.close)
+        self.gui.inject_target_port.set(str(loader.port))
+        payload = self.payload_file()
+        digest = hashlib.sha256(b"log('hi')").hexdigest()
+        questions = self.send_and_wait(payload)
+        self.assertIn(f"SHA-256 of those bytes: {digest}", questions[0])
+        self.assertIn("does not show they are safe", questions[0])
+        self.assertEqual(self.gui.inject_status["text"], "SENT · REPLY")
+        self.wait_until(lambda: "console execution is not confirmed" in self.gui.log_view.get("1.0", "end"))
+        (record,) = self.history()
+        self.assertEqual((record["kind"], record["outcome"]), ("payload_send", "reply_received"))
+        self.assertEqual(record["context"]["sha256"], digest)
+        self.assertEqual([stage["stage"] for stage in record["stages"]],
+                         ["checking", "connecting", "sending", "waiting"])
+        self.assertIn("Route to 127.0.0.1", [check["name"] for check in record["checks"]])
+
+    def test_a_library_digest_mismatch_refuses_before_asking(self):
+        import switch2_payloads
+
+        payload = self.payload_file()
+        entry = switch2_payloads.PayloadEntry(path=str(payload), name="Test", expected_sha256="0" * 64)
+        switch2_payloads.save_library((entry,))
+        questions = self.send_and_wait(payload)
+        self.assertEqual(questions, [])
+        self.assertEqual(self.gui.inject_status["text"], "DIGEST MISMATCH")
+        self.assertEqual(self.history()[0]["outcome"], "not_sent")
+
+    def test_an_interrupted_send_is_reported_and_never_resent(self):
+        from switch2_injector import TransferInterrupted
+
+        app = load_gui()
+        calls = []
+
+        def interrupted(*args, **kwargs):
+            calls.append(1)
+            kwargs["progress"]("connecting")
+            kwargs["progress"]("sending")
+            raise TransferInterrupted("sending", ConnectionResetError("reset by peer"))
+
+        self.replace(app, "send_js", interrupted)
+        self.send_and_wait(self.payload_file())
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.gui.inject_status["text"], "SEND INTERRUPTED")
+        self.wait_until(lambda: "will not be sent again automatically" in self.gui.log_view.get("1.0", "end"))
+        self.assertEqual(self.history()[0]["outcome"], "transmission_started")
+
+    def test_an_unexpected_error_after_sending_began_is_not_reported_as_not_sent(self):
+        app = load_gui()
+
+        def broken(*args, progress=None, **kwargs):
+            progress("connecting")
+            progress("sending")
+            raise TypeError("unexpected")
+
+        self.replace(app, "send_js", broken)
+        self.send_and_wait(self.payload_file())
+        self.assertEqual(self.gui.inject_status["text"], "SEND INTERRUPTED")
+
+    def test_library_button_is_usable_again_after_using_an_entry(self):
+        import switch2_payloads
+
+        payload = self.payload_file()
+        switch2_payloads.save_library((switch2_payloads.PayloadEntry(path=str(payload), name="Test"),))
+        self.gui.open_library()
+        self.assertEqual(str(self.gui.inject_library["state"]), "disabled")
+        dialog = self.gui.library_dialog
+        dialog.select(str(payload))
+        dialog.use()
+        self.assertIsNone(self.gui.library_dialog)
+        self.assertEqual(self.gui.inject_payload_path.get(), str(payload))
+        self.assertEqual(str(self.gui.inject_library["state"]), "normal")
+        self.assertEqual(str(self.gui.inject_send["state"]), "normal")
+
+    def test_cancel_while_waiting_reports_sent_without_a_reply(self):
+        from switch2_injector import TransferInterrupted
+
+        app = load_gui()
+        waiting = threading.Event()
+
+        def wait_for_cancel(*args, cancelled=None, progress=None, **kwargs):
+            progress("waiting")
+            waiting.set()
+            cancelled.wait(10)
+            raise TransferInterrupted("waiting", RuntimeError("Stopped waiting for a reply."))
+
+        self.replace(app, "send_js", wait_for_cancel)
+        self.replace(app.messagebox, "askyesno", lambda *args, **kwargs: True)
+        self.gui.inject_payload_path.set(str(self.payload_file()))
+        self.gui.send_payload()
+        self.wait_until(waiting.is_set)
+        self.wait_until(lambda: self.gui.inject_status["text"] == "WAITING FOR REPLY…")
+        self.assertEqual(str(self.gui.inject_cancel_button["state"]), "normal")
+        self.gui.cancel_injector()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.inject_status["text"], "SENT · NO REPLY")
+        self.assertEqual(str(self.gui.inject_cancel_button["state"]), "disabled")
+
+    def test_an_absent_loader_is_waiting_rather_than_a_failure(self):
+        app = load_gui()
+        self.replace(app, "check_loader", lambda *args, **kwargs: False)
+        self.gui.check_injector()
+        self.wait_until_idle()
+        self.assertEqual(self.gui.inject_status["text"], "NO LOADER YET")
+        self.assertEqual(self.history()[0]["outcome"], "absent")
+
+    def test_guide_and_injector_hint_follow_the_setup(self):
+        self.gui.refresh_setup()
+        self.wait_until_idle()
+        self.assertIn("Run full sequence", self.gui.router_status["text"])
+        self.assertIn("choose a .js file", self.gui.inject_hint["text"])
+        self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6."),
+                            ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
+        self.gui.inject_payload_path.set("x.js")
+        self.gui.refresh_setup()
+        self.wait_until_idle()
+        self.assertIn("fix Default routes (CHECK)", self.gui.router_status["text"])
+        self.assertIn("refuse while Default routes shows CHECK", self.gui.inject_hint["text"])
+
+    def test_the_activity_panel_says_how_many_lines_it_dropped(self):
+        app = load_gui()
+        for number in range(app.MAX_VIEW_LINES + 30):
+            self.gui.log(f"line {number}")
+        self.wait_until(lambda: f"line {app.MAX_VIEW_LINES + 29}" in self.gui.log_view.get("1.0", "end"))
+        first = self.gui.log_view.get("1.0", "2.0")
+        self.assertTrue(first.startswith("["), first)
+        self.assertIn("earlier line(s) removed from this view", first)
+        self.assertEqual(self.gui.log_view.get("1.0", "end").count("removed from this view"), 1)
+
+    def test_export_preview_redacts_by_default(self):
+        from switch2_tool_dialogs import ExportPreviewDialog
+
+        text = "C:\\Users\\Dana\\x.log token=abc"
+        dialog = ExportPreviewDialog(self.root, "Export", lambda redacted: (
+            __import__("switch2_log_utils").redact(text) if redacted else text, 3))
+        self.assertNotIn("Dana", dialog.text)
+        self.assertIn("3 older line(s) left out", dialog.summary["text"])
+        dialog.redacted.set(False)
+        self.assertIn("Dana", dialog.text)
+        dialog.dismiss()
+
+    def test_full_sequence_is_recorded_in_history(self):
+        self.gui.run_sequence()
+        self.wait_until(lambda: "Full sequence finished." in self.gui.log_view.get("1.0", "end"))
+        self.wait_until_idle()
+        record = next(record for record in self.history() if record["kind"] == "full_sequence")
+        self.assertEqual(record["outcome"], "completed")
+        self.assertEqual([stage["stage"] for stage in record["stages"]],
+                         ["firewall rules added", "server started", "PC self-test passed"])
+        self.gui.stop()
+        self.wait_until_idle()
+
+    def test_history_dialog_lists_and_filters_records(self):
+        from switch2_tool_dialogs import HistoryDialog
+
+        app = load_gui()
+        self.replace(app, "check_loader", lambda *args, **kwargs: False)
+        self.gui.check_injector()
+        self.wait_until_idle()
+        dialog = HistoryDialog(self.root, self.gui)
+        self.assertEqual(dialog.list.size(), 1)
+        dialog.date.set("1999-01-01")
+        dialog.apply_filters()
+        self.assertEqual(dialog.list.size(), 0)
+        dialog.dismiss()
+
+    def test_smoke_test_writes_its_result_without_a_window(self):
+        app = load_gui()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name, "smoke.json")
+        self.assertEqual(app.smoke_test(output), 0)
+        result = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual((result["resources"], result["tk"], result["build"]), ("ok", "ok", BUILD_ID))
+
+    def test_after_restore_the_status_names_the_dns_state(self):
+        from switch2_preflight import LanIPv4Status
+
+        app = load_gui()
+        cases = (
+            (("192.168.0.1",), app.RESTORE_READY, "192.168.0.1"),
+            ((), app.RESTORE_NO_DNS, "no DNS server listed"),
+        )
+        for dns, state, text in cases:
+            with self.subTest(dns=dns):
+                self.gui.router_watch = threading.Event()
+                status = LanIPv4Status(ADAPTER_ID.lower(), "Ethernet", "192.168.0.10", "192.168.0.1", True,
+                                       True, True, dns)
+                self.gui.show_lan_ipv4(self.gui.ip_generation, time.monotonic(), status)
+                self.assertEqual(self.gui.restore_state, state)
+                self.assertIn(text, self.gui.router_status["text"])
+                self.assertIn(f"Restore state:   {state}", self.gui.build_diagnostics_report())
+                self.gui.stop_router_watch()
+
+    def test_a_failed_restore_is_named_and_keeps_the_backup_message(self):
+        app = load_gui()
+        self.replace(app, "run_lan", lambda action, adapter_id, log, **options: (
+            log("Restoring the adapter's previous IPv4 settings…"),
+            log("Windows could not restore the IPv4 settings. The backup is still available."), "failed")[-1])
+        dialog = self.open_lan_with_two_adapters()
+        dialog.choice.current(1)
+        dialog.submit("restore")
+        self.wait_until(lambda: "lan" not in self.gui.pending)
+        self.assertEqual(self.gui.restore_state, app.RESTORE_FAILED)
+        self.assertIn("backup is still available", dialog.feedback["text"])
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
+
+    def test_dual_network_restore_touches_only_the_offline_adapter(self):
+        app = load_gui()
+        requests = []
+        self.replace(app, "run_lan", lambda action, adapter_id, log, **options: (
+            requests.append((action, adapter_id, options.get("refuse_internet_adapter"))), "ready")[-1])
+        self.gui.dual_network = True
+        dialog = self.open_lan_with_two_adapters()
+        dialog.choice.current(1)  # the offline USB adapter; Ethernet carries the internet
+        dialog.submit("restore")
+        self.wait_until(lambda: "lan" not in self.gui.pending)
+        self.assertEqual(requests, [("restore", "75d0d78a-28cd-43a3-82dc-5e8218a02315", True)])
+        self.assertEqual(self.adapter_requests, [])  # no adapter was disabled or enabled
+        self.gui.dismiss_lan_settings()
+        self.wait_until_idle()
+
+    def test_history_records_which_adapter_a_send_used(self):
+        from switch2_demo import LoopbackLoader
+        from switch2_preflight import LanIPv4Status
+
+        loader = LoopbackLoader().start()
+        self.addCleanup(loader.close)
+        self.gui.lan_adapter_id = ADAPTER_ID.lower()
+        self.gui.lan_ipv4 = LanIPv4Status(ADAPTER_ID.lower(), "USB Ethernet", self.gui.host, None, False)
+        self.gui.inject_target_port.set(str(loader.port))
+        self.send_and_wait(self.payload_file())
+        context = self.history()[0]["context"]
+        self.assertEqual((context["adapter"], context["adapter_id"], context["source"]),
+                         ("USB Ethernet", ADAPTER_ID.lower(), self.gui.host))
+
+    def test_history_dialog_pages_long_lists(self):
+        import switch2_tool_dialogs
+        from switch2_history import Attempt, append_record
+
+        for _ in range(7):
+            append_record(Attempt("loader_check", build="b").finish("absent"))
+        self.replace(switch2_tool_dialogs, "HISTORY_PAGE_SIZE", 3)
+        dialog = switch2_tool_dialogs.HistoryDialog(self.root, self.gui)
+        self.assertEqual((dialog.list.size(), dialog.page_label["text"]), (3, "Page 1 of 3"))
+        self.assertEqual(str(dialog.previous_button["state"]), "disabled")
+        dialog.turn(1)
+        dialog.turn(1)
+        self.assertEqual((dialog.list.size(), dialog.page_label["text"]), (1, "Page 3 of 3"))
+        self.assertEqual(str(dialog.next_button["state"]), "disabled")
+        dialog.dismiss()
+
+    def test_a_link_change_rechecks_a_watched_session_at_once(self):
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 3600)  # only the link change can trigger it
+        self.gui.strict_offline = True
+        unreadable = (("Ethernet", "unknown", "Unable to read."), ("Default routes", "pass", ""),
+                      ("Isolation", "pass", ""), ("Firewall", "pass", ""))
+        self.gui.start()
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING" and not self.gui.pending)
+        self.setup_rows = [unreadable]
+        self.gui.events.put(("link", False))
+        self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+        self.assertIn("Ethernet: Unable to read.", self.gui.log_view.get("1.0", "end"))
+
+    def test_console_details_are_saved_and_shown_as_declared(self):
+        import switch2_payloads
+
+        dialog = self.open_advanced()
+        dialog.firmware_var.set("20.4.0")
+        dialog.apply()
+        self.assertEqual(json.loads(self.prefs_file.read_text(encoding="utf-8"))["console"]["firmware"], "20.4.0")
+        payload = self.payload_file()
+        switch2_payloads.save_library((switch2_payloads.PayloadEntry(
+            path=str(payload), name="New", requires_firmware="21.0.0"),))
+        self.gui.inject_payload_path.set(str(payload))
+        self.assertIn("declares firmware 21.0.0, but you entered 20.4.0", self.gui.inject_hint["text"])
+        questions = self.send_and_wait(payload, confirm=False)
+        self.assertIn("Your console, as you entered it (not verified): firmware 20.4.0", questions[0])
+        self.assertIn("Neither is verified", questions[0])
+
+    def test_console_details_refuse_odd_text(self):
+        dialog = self.open_advanced()
+        dialog.loader_var.set("x" * 80)
+        dialog.apply()
+        self.assertIn("under 64 characters", dialog.feedback["text"])
+        dialog.dismiss()
+
+    def show_clear_state(self, lan_state, backup):
+        self.gui.firewall_rules_active = False
+        self.gui.lan_ipv4 = lan_state
+        self.gui.backup_saved = backup
+        self.gui.refresh_cleanup_banner()
+        return self.gui.cleanup_banner["text"] if self.gui.cleanup_banner.winfo_manager() else ""
+
+    def test_all_clear_needs_a_confirmed_lan_reading(self):
+        # Finding 8: an unknown LAN state used to show "Safe to reconnect".
+        from switch2_preflight import LanIPv4Status
+
+        restored = LanIPv4Status(ADAPTER_ID.lower(), "Ethernet", "192.168.0.10", "192.168.0.1", True)
+        self.assertIn("All clear", self.show_clear_state(restored, False))
+        self.assertIn("Unable to verify Ethernet settings", self.show_clear_state(None, False))
+        self.assertIn("Unable to verify Ethernet settings", self.show_clear_state(restored, None))
+        self.assertEqual(self.show_clear_state(restored, True), "")
+
+    def test_injector_refuses_when_the_route_to_the_switch_is_not_the_offline_adapter(self):
+        app = load_gui()
+        self.replace(app, "check_target_route", lambda host, prefix, target: (
+            "fail", "Windows would reach 127.0.0.1 through VPN.", None))
+        self.gui.check_injector()
+        self.wait_until_idle()
+        self.wait_until(lambda: "Route to 127.0.0.1: fail" in self.gui.log_view.get("1.0", "end"))
+        self.assertEqual(self.gui.inject_status["text"], "CHECK FAILED")
 
     def test_dual_network_mode_ties_firewall_rules_to_the_offline_adapter(self):
         from switch2_preflight import LanIPv4Status
@@ -385,7 +873,7 @@ class MainWindowTests(unittest.TestCase):
         log = self.gui.log_view.get("1.0", "end")
         self.assertIn("Offline check failed (Default routes: warn)", log)
         self.assertNotIn("may still have run", log)
-        self.assertEqual(self.gui.inject_status["text"], "SEND FAILED")
+        self.assertEqual(self.gui.inject_status["text"], "NOT SENT")
 
     def open_advanced(self):
         self.gui.open_advanced_settings()
@@ -449,6 +937,28 @@ class MainWindowTests(unittest.TestCase):
         self.assertFalse(self.prefs_file.exists())
         dialog.dismiss()
 
+    def test_firewall_rules_open_the_configured_listener_ports(self):
+        self.gui.firewall_rules_active = False
+        dialog = self.open_advanced()
+        dialog.dns_var.set("5353")
+        dialog.http_var.set("8080")
+        dialog.apply()
+        self.gui.firewall("add")
+        self.wait_until_idle()
+        self.assertEqual(self.firewall_ports, [{"dns_port": 5353, "http_port": 8080}])
+
+    def test_ports_cannot_change_under_installed_firewall_rules(self):
+        for active in (True, None):
+            with self.subTest(active=active):
+                self.gui.firewall_rules_active = active
+                ports = (self.gui.dns_port, self.gui.http_port)
+                dialog = self.open_advanced()
+                dialog.dns_var.set("5353")
+                dialog.apply()
+                self.assertIn("Remove the firewall rules first", dialog.feedback["text"])
+                self.assertEqual((self.gui.dns_port, self.gui.http_port), ports)
+                dialog.dismiss()
+
     def test_a_refused_apply_changes_no_other_setting(self):
         dialog = self.open_advanced()
         ports = (self.gui.dns_port, self.gui.http_port)
@@ -459,6 +969,119 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual((self.gui.dns_port, self.gui.http_port), ports)
         self.assertFalse(self.prefs_file.exists())
         dialog.dismiss()
+
+
+@unittest.skipUnless(WINDOWS, "the GUI is Windows-only")
+class DemoModeTests(unittest.TestCase):
+    """The whole demo flow against simulated readings and the loopback loader."""
+
+    def setUp(self):
+        import tkinter as tk
+
+        import switch2_config
+        import switch2_demo
+        import switch2_dialogs
+        import switch2_link
+
+        app = load_gui()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for target, name, value in (
+                (switch2_config, "PREFS_FILE", Path(folder.name, "prefs.json")),
+                (switch2_dialogs, "show_dialog", lambda window, root: None),
+                (switch2_link, "LINK_POLL_INTERVAL", 0.02),
+                (switch2_link, "PROBE_INTERVAL", 0.02),
+                (app, "build_id", lambda: BUILD_ID)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        environment = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(Path(folder.name, "appdata"))})
+        environment.start()
+        self.addCleanup(environment.stop)
+        # install() rewrites module globals; put every one of them back afterwards.
+        for module, names in ((switch2_dialogs, ("any_backup_saved", "list_other_adapters_with_default_route",
+                                                 "run_adapter_action")),
+                              (switch2_link, ("read_wired_links", "ping"))):
+            for name in names:
+                patcher = mock.patch.object(module, name, getattr(module, name))
+                patcher.start()
+                self.addCleanup(patcher.stop)
+        globals_patch = mock.patch.dict(app.__dict__)
+        globals_patch.start()
+        self.addCleanup(globals_patch.stop)
+        self.loader = switch2_demo.install(app.__dict__, "127.0.0.1")
+        self.addCleanup(self.loader.close)
+        self.errors = []
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.report_callback_exception = lambda kind, error, trace: self.errors.append(error)
+        self.gui = app.SwitchGui(self.root, host="127.0.0.1", switch_ip="127.0.0.1",
+                                 dns_port=free_port(socket.SOCK_DGRAM), http_port=free_port(socket.SOCK_STREAM),
+                                 demo=True, loader_port=self.loader.port)
+        self.gui.diagnostic_enabled = False
+        self.addCleanup(self.close_window)
+
+    def close_window(self):
+        self.gui.link_watch_stop.set()
+        if self.gui.responders is not None:
+            self.gui.responders.close()
+        if self.gui.log_file is not None:
+            self.gui.log_file.close()
+        for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            self.root.after_cancel(timer)
+        self.root.destroy()
+
+    def wait_until(self, done, timeout=10):
+        deadline = time.monotonic() + timeout
+        while not done():
+            if self.errors:
+                raise self.errors[0]
+            self.assertLess(time.monotonic(), deadline, "timed out waiting for the window")
+            self.root.update()
+            time.sleep(0.01)
+
+    def log_text(self):
+        return self.gui.log_view.get("1.0", "end")
+
+    def test_demo_runs_apply_sequence_and_send_without_touching_windows(self):
+        from switch2_history import load_records
+
+        self.assertIn("DEMO", self.root.title())
+        self.wait_until(lambda: not self.gui.pending)
+        self.assertEqual(self.gui.setup_rows["Ethernet"][0]["text"], "FIX")
+        self.assertIn("(simulated)", self.gui.setup_rows["Ethernet"][1]["text"])
+
+        self.gui.open_lan_settings()
+        self.wait_until(lambda: not self.gui.pending)
+        dialog = self.gui.lan_dialog
+        dialog.choice.current(0)
+        dialog.update_controls()
+        dialog.submit("apply")
+        self.wait_until(lambda: not self.gui.pending)
+        self.gui.dismiss_lan_settings()
+        self.wait_until(lambda: not self.gui.pending)
+        self.assertEqual(self.gui.setup_rows["Ethernet"][0]["text"], "OK")
+
+        self.gui.run_sequence()
+        self.wait_until(lambda: "Full sequence finished." in self.log_text())
+        self.wait_until(lambda: not self.gui.pending)
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        payload = Path(folder.name, "demo.js")
+        payload.write_text("log('demo')", encoding="utf-8")
+        self.gui.inject_payload_path.set(str(payload))
+        with mock.patch.object(load_gui().messagebox, "askyesno", return_value=True):
+            self.gui.send_payload()
+            self.wait_until(lambda: not self.gui.pending)
+        self.assertEqual(self.gui.inject_status["text"], "SENT · REPLY")
+        self.wait_until(lambda: "Demo loader (simulated)" in self.log_text())
+        self.assertEqual(self.loader.received, [b"log('demo')"])
+        kinds = {record["kind"] for record in load_records(demo=True)}
+        self.assertTrue({"lan_apply", "full_sequence", "payload_send"} <= kinds)
+        self.assertEqual(load_records(demo=False), [])
+        self.gui.stop()
+        self.wait_until(lambda: not self.gui.pending)
 
 
 if __name__ == "__main__":

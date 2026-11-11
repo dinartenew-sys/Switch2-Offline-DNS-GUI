@@ -11,33 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  gates:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install lint tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install ruff
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-        shell: pwsh
-
-      - name: Python lint (same rules as build_exe.bat)
-        run: python -m ruff check --select E9,F .
-
-      - name: PowerShell lint (same rules as build_exe.bat)
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_ps1.ps1
-
-      - name: Unit tests
-        run: python -m unittest discover -s tests
-
+  # One job: build_exe.bat runs the Python lint, the PowerShell lint and the unit
+  # tests on the exact source it then packages, and smoke-tests the built exe.
   exe:
-    needs: gates
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,16 +24,16 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
-      - name: Install build tools
+      - name: Install the pinned build tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyinstaller ruff
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          python -m pip install -r requirements-build.txt
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
         shell: pwsh
 
-      - name: Build the exe (build_exe.bat runs the gates again first)
+      - name: Lint, test, build and smoke-test the exe
         run: call build_exe.bat
         shell: cmd
 

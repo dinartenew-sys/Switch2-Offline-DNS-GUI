@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from switch2_preflight import (  # noqa: E402
-    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _isolation,
+    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _isolation, _target_route,
 )
 
 HOST, SWITCH = "192.168.77.1", "192.168.77.2"
@@ -88,8 +88,24 @@ class DualNetworkRouteTests(unittest.TestCase):
     def test_unreadable_family_without_routes_is_unknown(self):
         self.assertEqual(_dual_network_routes(set(), "USB Ethernet", ["IPv6"])[0], "unknown")
 
+    def test_allowed_ipv4_route_with_unreadable_ipv6_is_unknown(self):
+        # Finding 2: an unread family could hold a route on the offline adapter.
+        self.assertEqual(_dual_network_routes({"IPv4 on WiFi"}, "USB Ethernet", ["IPv6"])[0], "unknown")
+
+    def test_allowed_ipv6_route_with_unreadable_ipv4_is_unknown(self):
+        self.assertEqual(_dual_network_routes({"IPv6 on WiFi"}, "USB Ethernet", ["IPv4"])[0], "unknown")
+
+    def test_route_on_the_offline_adapter_still_fails_when_a_family_is_unreadable(self):
+        self.assertEqual(_dual_network_routes({"IPv4 on USB Ethernet"}, "USB Ethernet", ["IPv6"])[0], "fail")
+
 
 class FirewallScopeTests(unittest.TestCase):
+    def test_rules_must_open_the_listener_ports_in_use(self):
+        self.assertEqual(_firewall(RULES, HOST, SWITCH, dns_port=53, http_port=80)[0], "pass")
+        state, detail, _present = _firewall(RULES, HOST, SWITCH, dns_port=5353, http_port=8080)
+        self.assertEqual(state, "warn")
+        self.assertIn("UDP 5353", detail)
+
     def test_unscoped_rules_pass_in_direct_cable_mode(self):
         self.assertEqual(_firewall(RULES, HOST, SWITCH)[0], "pass")
 
@@ -125,6 +141,65 @@ class IsolationTests(unittest.TestCase):
     def test_unreadable_sharing_is_a_warning(self):
         data = {"ip_enable_router": 0, "forwarding": [], "shared": [], "sharing_readable": False}
         self.assertEqual(_isolation(data)[0], "warn")
+
+
+
+def _route(index=7, source=HOST, next_hop="0.0.0.0", extra=()):
+    addresses = [{"ip": HOST, "prefix": 24, "index": 7, "alias": "Ethernet"},
+                 {"ip": "192.168.0.20", "prefix": 24, "index": 9, "alias": "WiFi"}, *extra]
+    return {"source_ip": source, "index": index, "alias": "Ethernet" if index == 7 else "VPN",
+            "destination": "192.168.77.0/24", "next_hop": next_hop, "addresses": addresses}
+
+
+class TargetRouteTests(unittest.TestCase):
+    def test_direct_route_on_the_offline_adapter_passes_with_its_index(self):
+        self.assertEqual(_target_route(_route(), HOST, 24, SWITCH)[::2], ("pass", 7))
+
+    def test_overlapping_subnet_on_another_adapter_fails(self):
+        overlap = ({"ip": "192.168.77.50", "prefix": 24, "index": 9, "alias": "WiFi"},)
+        state, detail, index = _target_route(_route(extra=overlap), HOST, 24, SWITCH)
+        self.assertEqual((state, index), ("fail", None))
+        self.assertIn("WiFi also has an address in the Switch's subnet", detail)
+
+    def test_wider_subnet_elsewhere_that_contains_the_switch_fails(self):
+        wide = ({"ip": "192.168.0.5", "prefix": 16, "index": 12, "alias": "Hotspot"},)
+        self.assertEqual(_target_route(_route(extra=wide), HOST, 24, SWITCH)[0], "fail")
+
+    def test_more_specific_route_through_a_vpn_fails(self):
+        state, detail, _ = _target_route(_route(index=21, source="10.8.0.2"), HOST, 24, SWITCH)
+        self.assertEqual(state, "fail")
+        self.assertIn("through VPN from 10.8.0.2", detail)
+
+    def test_route_through_a_gateway_fails(self):
+        self.assertEqual(_target_route(_route(next_hop="192.168.77.254"), HOST, 24, SWITCH)[0], "fail")
+
+    def test_missing_route_is_unknown(self):
+        data = _route()
+        data["index"] = data["source_ip"] = None
+        self.assertEqual(_target_route(data, HOST, 24, SWITCH)[0], "unknown")
+
+    def test_profile_address_missing_fails(self):
+        data = _route()
+        data["addresses"] = data["addresses"][1:]
+        self.assertEqual(_target_route(data, HOST, 24, SWITCH)[0], "fail")
+
+
+class BridgeIsolationTests(unittest.TestCase):
+    CLEAR = {"ip_enable_router": 0, "forwarding": [], "shared": [], "sharing_readable": True,
+             "bridged": [], "bridge_readable": True}
+
+    def test_nothing_linking_the_networks_passes(self):
+        self.assertEqual(_isolation(self.CLEAR)[0], "pass")
+
+    def test_a_network_bridge_fails_and_names_its_members(self):
+        state, detail = _isolation({**self.CLEAR, "bridged": ["Ethernet", "WiFi"]})
+        self.assertEqual(state, "fail")
+        self.assertIn("network bridge includes Ethernet, WiFi", detail)
+
+    def test_unreadable_bridging_or_sharing_does_not_pass(self):
+        for key in ("bridge_readable", "sharing_readable"):
+            with self.subTest(key=key):
+                self.assertEqual(_isolation({**self.CLEAR, key: False})[0], "warn")
 
 
 if __name__ == "__main__":

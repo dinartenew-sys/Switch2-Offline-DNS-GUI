@@ -1,0 +1,9 @@
+# Build and lint tools, at the versions the last release was built and tested with
+# (Python 3.14.10 on Windows 11). Install with:
+#   python -m pip install -r requirements-build.txt
+# PowerShell lint also needs PSScriptAnalyzer 1.25.0:
+#   Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser
+# The app itself uses only the Python standard library (with Tkinter).
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.9
+ruff==0.17.4

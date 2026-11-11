@@ -38,5 +38,51 @@ class BuildIdTests(unittest.TestCase):
         self.assertIn(f'--add-data "%~dp0build\\{BUILD_ID_FILE.name};."', script)
 
 
+class BuildScriptTests(unittest.TestCase):
+    """build_exe.bat must bundle every file the app needs and test the exe it built."""
+
+    def setUp(self):
+        self.script = (APP_FOLDER / "build_exe.bat").read_text(encoding="utf-8")
+
+    def test_every_required_file_and_the_manifest_are_bundled(self):
+        from switch2_resources import MANIFEST_NAME, REQUIRED_FILES
+
+        for name in REQUIRED_FILES:
+            with self.subTest(name=name):
+                self.assertIn(f'--add-data "%~dp0{name};."', self.script)
+        self.assertIn(rf'--add-data "%~dp0build\{MANIFEST_NAME};."', self.script)
+        self.assertIn(rf"python switch2_resources.py build\{MANIFEST_NAME}", self.script)
+
+    def test_the_built_exe_is_smoke_tested(self):
+        self.assertIn(r'--smoke-test "%~dp0build\smoke.json"', self.script)
+        self.assertIn(r"python tools\check_smoke.py build\smoke.json", self.script)
+
+
+class SmokeResultTests(unittest.TestCase):
+    def check(self, result):
+        sys.path.insert(0, str(APP_FOLDER / "tools"))
+        import check_smoke
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name, "smoke.json")
+        if result is not None:
+            path.write_text(__import__("json").dumps(result), encoding="utf-8")
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            return check_smoke.main(path)
+
+    def test_a_good_packaged_result_passes(self):
+        self.assertEqual(self.check({"frozen": True, "resources": "ok", "tk": "ok", "build": "abc (2026-11-11)"}), 0)
+
+    def test_missing_result_source_run_or_bad_files_fail(self):
+        good = {"frozen": True, "resources": "ok", "tk": "ok", "build": "abc (2026-11-11)"}
+        for result in (None, {**good, "frozen": False}, {**good, "resources": ["switch2_lan.ps1 is missing."]},
+                       {**good, "build": "dev"}, {**good, "tk": "no display"}):
+            with self.subTest(result=result):
+                self.assertEqual(self.check(result), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

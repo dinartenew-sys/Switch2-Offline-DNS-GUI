@@ -1,15 +1,27 @@
 CIVSWITCH PAYLOAD INJECTOR QUICK START
 ======================================
 In this integrated GUI: prepare offline Switch 2 LAN -> start original DNS/HTTP
-servers -> open CivSwitch loader on Switch 2 -> Browse JS -> Check loader
-(optional) -> Send JS with explicit confirmation. Results appear in Activity.
+servers -> open CivSwitch loader on Switch 2 -> Browse JS or Library... ->
+Check loader (optional) -> Send JS with explicit confirmation. Results appear
+in Activity and in History.
+
+Before connecting, Check loader and Send JS take a fresh reading of Ethernet,
+Default routes and Isolation, confirm the Windows route to the console leaves
+from the offline adapter, and pin the connection to that adapter. Anything
+short of a pass refuses, and nothing is sent.
+
+The confirmation shows the SHA-256 of the exact bytes to be sent. A digest
+identifies bytes; it does not show they are safe or that the console ran them.
 
 Wire protocol: TCP to console:9026, UTF-8 JavaScript, shutdown write side,
 read console response until close or timeout. Based on Gezine/CivSwitch's
-send_js.py. Cannot promise no telemetry; verify physical/network isolation.
+send_js.py. Cannot promise no telemetry; verify physical/network isolation
+(see LAB_VALIDATION.txt).
 
 The port check is an empty TCP connection: it is not proof the peer is the
-CivSwitch loader. Read and trust payloads before you send them.
+CivSwitch loader. A sent payload is never resent automatically, and Cancel
+cannot recall bytes already delivered. Read and trust payloads before you
+send them.
 
-NO GITHUB REPOSITORY CHANGES. NO STALE PRECOMPILED EXE. Use
-Open_Switch2_GUI.bat or build_exe.bat on Windows.
+Use Open_Switch2_GUI.bat or build_exe.bat on Windows. Try the whole flow
+safely first with "Open_Switch2_GUI.bat --demo".

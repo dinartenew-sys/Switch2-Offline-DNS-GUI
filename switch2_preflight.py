@@ -47,6 +47,9 @@ $adapters = foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetA
         ipv4_gateways = @($properties.GatewayAddresses | Where-Object {
             $null -ne $_.Address -and $_.Address.AddressFamily -eq 'InterNetwork'
         } | ForEach-Object { $_.Address.ToString() })
+        ipv4_dns = @($properties.DnsAddresses | Where-Object {
+            $_.AddressFamily -eq 'InterNetwork'
+        } | ForEach-Object { $_.ToString() })
         configured = $configured
     }
 }
@@ -81,7 +84,8 @@ ConvertTo-Json -InputObject @($rules | Where-Object { $null -ne $_ }) -Depth 4 -
 
 
 # Everything that could carry traffic between the offline network and the internet:
-# the global router flag, per-interface forwarding, and Internet Connection Sharing.
+# the global router flag, per-interface forwarding, Internet Connection Sharing and
+# a Windows network bridge (the MAC Bridge miniport, and adapters bound to it).
 ISOLATION_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $router = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name IPEnableRouter -ErrorAction SilentlyContinue
@@ -102,11 +106,23 @@ try {
     }
 }
 catch { $sharingReadable = $false }
+$bridged = @()
+$bridgeReadable = $true
+try {
+    $bridged += @(Get-NetAdapter -IncludeHidden | Where-Object {
+        $_.InterfaceDescription -like '*MAC Bridge Miniport*' -and $_.Status -ne 'Disabled'
+    } | ForEach-Object { $_.Name })
+    $bridged += @(Get-NetAdapterBinding -ComponentID ms_bridge -ErrorAction SilentlyContinue |
+        Where-Object { $_.Enabled } | ForEach-Object { $_.Name })
+}
+catch { $bridgeReadable = $false }
 ConvertTo-Json -InputObject @([pscustomobject]@{
     ip_enable_router = [int]($null -ne $router -and $router.IPEnableRouter -eq 1)
     forwarding = @($forwarding | Where-Object { $null -ne $_ })
     shared = @($shared)
     sharing_readable = $sharingReadable
+    bridged = @($bridged | Select-Object -Unique)
+    bridge_readable = $bridgeReadable
 }) -Depth 4 -Compress
 """
 
@@ -313,12 +329,90 @@ def _dual_network_routes(found, offline_name, unreadable):
         return "fail", (f"The offline adapter {offline_name} has a default route ({_families(on_offline)})"
                         f"{_ipv6_note(on_offline)}, so its access point may reach the internet. Use one "
                         f"with nothing in its internet port.{suffix}")
+    if unreadable:
+        # An unread family could hold a route on the offline adapter, so an allowed
+        # route in the other family is not enough to pass.
+        return "unknown", (f"Unable to read {' and '.join(unreadable)} default routes, so the offline "
+                           "adapter cannot be confirmed route-free.")
     if found:
         carriers = sorted({entry.partition(" on ")[2] for entry in found})
-        return "pass", f"Internet stays on {', '.join(carriers[:3])}; the offline adapter has no default route.{suffix}"
-    if unreadable:
-        return "unknown", f"Unable to read {' and '.join(unreadable)} default routes."
+        return "pass", f"Internet stays on {', '.join(carriers[:3])}; the offline adapter has no default route."
     return "pass", "No default routes found; the offline adapter cannot reach the internet."
+
+
+# Which interface and source address Windows would use for the console's address,
+# plus every IPv4 address on the PC so an overlapping subnet elsewhere can be spotted.
+TARGET_ROUTE_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$found = @(Find-NetRoute -RemoteIPAddress '__TARGET__')
+$source = $found | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' } | Select-Object -First 1
+$route = $found | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
+$addresses = foreach ($address in Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore) {
+    [pscustomobject]@{
+        ip = $address.IPAddress
+        prefix = [int]$address.PrefixLength
+        index = [int]$address.InterfaceIndex
+        alias = $address.InterfaceAlias
+    }
+}
+ConvertTo-Json -InputObject @([pscustomobject]@{
+    source_ip = if ($source) { $source.IPAddress } else { $null }
+    index = if ($route) { [int]$route.InterfaceIndex } else { $null }
+    alias = if ($route) { $route.InterfaceAlias } else { $null }
+    destination = if ($route) { $route.DestinationPrefix } else { $null }
+    next_hop = if ($route) { $route.NextHop } else { $null }
+    addresses = @($addresses | Where-Object { $null -ne $_ })
+}) -Depth 4 -Compress
+"""
+
+
+def _target_route(data, host, prefix, target):
+    """Pure check that Windows reaches `target` directly from `host` on the offline adapter.
+
+    Returns (state, detail, interface_index); the index is set only on a pass, for
+    binding the connection to that interface. A private target or a matching subnet
+    alone is not enough: an overlapping subnet or a more specific route (a VPN, say)
+    elsewhere can make Windows pick another adapter.
+    """
+    target_address = ipaddress.IPv4Address(target)
+    addresses = data.get("addresses") or ()
+    owners = [row for row in addresses if row.get("ip") == host]
+    if len(owners) != 1:
+        return "fail", f"{host} is not on exactly one adapter, so the route to {target} cannot be confirmed.", None
+    offline = owners[0]
+    offline_network = ipaddress.IPv4Network(f"{host}/{prefix}", strict=False)
+    overlapping = set()
+    for row in addresses:
+        if row.get("index") == offline["index"] or not row.get("ip"):
+            continue
+        network = ipaddress.IPv4Network(f"{row['ip']}/{row['prefix']}", strict=False)
+        if target_address in network or network.overlaps(offline_network):
+            overlapping.add(row.get("alias") or str(row.get("index")))
+    if overlapping:
+        names = ", ".join(sorted(overlapping)[:3])
+        return "fail", (f"{names} also has an address in the Switch's subnet, so Windows could send to "
+                        f"{target} through it. Disconnect it or change the LAN profile."), None
+    if data.get("index") is None or data.get("source_ip") is None:
+        return "unknown", f"Windows did not report a route to {target}.", None
+    if data["index"] != offline["index"] or data["source_ip"] != host:
+        via = data.get("alias") or f"interface {data['index']}"
+        return "fail", (f"Windows would reach {target} through {via} from {data['source_ip']}, not from "
+                        f"{host} on {offline.get('alias')}. Check for a VPN or another adapter's route."), None
+    if data.get("next_hop") not in ("0.0.0.0", None, ""):
+        return "fail", f"Windows would send traffic for {target} through the gateway {data['next_hop']}.", None
+    return "pass", f"{target} is reached directly from {host} on {offline.get('alias')}.", offline["index"]
+
+
+def check_target_route(host, prefix, target):
+    """Read-only: confirm the route to the console immediately before connecting to it."""
+    if os.name != "nt":
+        return "unknown", "Route checks are available on Windows.", None
+    try:
+        target = str(ipaddress.IPv4Address(target))
+        data = _read_json(TARGET_ROUTE_SCRIPT.replace("__TARGET__", target), single=True, timeout=8)
+        return _target_route(data, host, prefix, target)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return "unknown", f"Unable to read the Windows route to {target}.", None
 
 
 def _isolation(data, offline_name=None):
@@ -333,12 +427,17 @@ def _isolation(data, offline_name=None):
     shared = sorted(set(data.get("shared", ())))
     if shared:
         problems.append(f"Internet Connection Sharing is on for {', '.join(shared[:3])}")
+    bridged = sorted(set(data.get("bridged", ())))
+    if bridged:
+        problems.append(f"a Windows network bridge includes {', '.join(bridged[:3])}")
     if problems:
         text = "; ".join(problems)
         return "fail", f"{text[0].upper()}{text[1:]}. Turn it off before using the Switch 2 offline."
-    if not data.get("sharing_readable", True):
-        return "warn", "Forwarding is off, but Windows did not report whether Internet Connection Sharing is on."
-    return "pass", "Forwarding and Internet Connection Sharing are off; nothing links the two networks."
+    unread = [name for name, key in (("Internet Connection Sharing", "sharing_readable"),
+                                     ("network bridging", "bridge_readable")) if not data.get(key, True)]
+    if unread:
+        return "warn", f"Forwarding is off, but Windows did not report {' or '.join(unread)}."
+    return "pass", "Forwarding, Internet Connection Sharing and bridging are off; nothing links the two networks."
 
 
 def check_isolation(host=None):
@@ -353,12 +452,15 @@ def check_isolation(host=None):
 
 
 
-def _firewall(rules, host, switch_ip, interface_alias=None):
-    """interface_alias (dual-network mode) requires each rule to be tied to that adapter."""
+def _firewall(rules, host, switch_ip, interface_alias=None, dns_port=53, http_port=80):
+    """interface_alias (dual-network mode) requires each rule to be tied to that adapter.
+
+    The rules must open the listener ports in use; the names stay fixed whatever the ports.
+    """
     by_name = {rule["name"]: rule for rule in rules}
     expected = (
-        ("Switch2OfflineDnsGui-53Udp", "53", ("UDP", "17")),
-        ("Switch2OfflineDnsGui-80Tcp", "80", ("TCP", "6")),
+        ("Switch2OfflineDnsGui-53Udp", str(dns_port), ("UDP", "17")),
+        ("Switch2OfflineDnsGui-80Tcp", str(http_port), ("TCP", "6")),
     )
     missing = []
     changed = []
@@ -409,6 +511,8 @@ class LanIPv4Status:
     ready: bool
     dhcp_enabled: bool | None = None
     link_up: bool = False
+    # IPv4 DNS servers Windows lists for the adapter: configuration only, never a lookup test.
+    dns_servers: tuple[str, ...] = ()
 
 
 def _usable_ipv4(value):
@@ -451,6 +555,7 @@ def _select_lan_ipv4(adapters, adapter_id=None, profile_ip="192.168.77.1"):
             routed_ip is not None and gateway is not None,
             dhcp_enabled=adapter.get("ipv4_dhcp_enabled"),
             link_up=up,
+            dns_servers=tuple(str(value) for value in adapter.get("ipv4_dns", ()) if up),
         ))
 
     if selected_id is not None:
@@ -494,6 +599,8 @@ def run_preflight(
     on_firewall: Callable[[frozenset], None] | None = None,
     dual_network: bool = False,
     firewall_interface: str | None = None,
+    dns_port: int = 53,
+    http_port: int = 80,
 ) -> tuple[tuple[str, str, str], ...]:
     """Return (name, status, detail) rows without elevating or changing settings.
 
@@ -517,7 +624,8 @@ def run_preflight(
     def read_firewall():
         nonlocal firewall
         try:
-            firewall = _firewall(_read_json(FIREWALL_SCRIPT), host, switch_ip, firewall_interface)
+            firewall = _firewall(_read_json(FIREWALL_SCRIPT), host, switch_ip, firewall_interface,
+                                 dns_port, http_port)
         except read_errors:
             pass
 

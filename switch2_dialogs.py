@@ -4,7 +4,10 @@ import tkinter as tk
 from tkinter import ttk
 
 from switch2_adapter import run_adapter_action
-from switch2_config import LanProfile, MAX_PREFIX, MIN_PREFIX, load_profile, save_profile, validate_profile
+from switch2_config import (
+    LanProfile, MAX_PREFIX, MIN_PREFIX, load_console_details, load_profile, save_console_details, save_profile,
+    save_setting, validate_console_text, validate_profile,
+)
 from switch2_lan import any_backup_saved
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
@@ -311,7 +314,7 @@ class AdvancedSettingsDialog:
         self.gui = gui
         self.window, panel = open_dialog(root, "Advanced settings", self.dismiss)
 
-        def section(title, top=9):
+        def section(title, top=6):
             label(panel, title, bg=BG, size=11, weight="bold").pack(anchor="w", pady=(top, 4))
 
         def field(parent, column, title, variable, width, state="normal", last=False):
@@ -330,29 +333,41 @@ class AdvancedSettingsDialog:
         field(ports_row, 0, "DNS port (UDP)", self.dns_var, 10, entry_state)
         field(ports_row, 1, "HTTP port (TCP)", self.http_var, 10, entry_state, last=True)
         label(
-            panel, "⚠  The firewall rules stay fixed to UDP 53 and TCP 80, so other ports can block "
-            "the console unless you manage your own rule."
+            panel, "The firewall rules open these ports. The Switch 2 always uses 53 and 80; others are "
+            "for testing on this PC."
             + ("" if can_edit else " Stop the server to change ports."),
-            bg=BG, fg=AMBER, size=9, wraplength=560
+            bg=BG, fg=MUTED, size=9, wraplength=640
         ).pack(anchor="w", pady=(6, 0))
 
         section("Responder")
         self.switch1_var = tk.BooleanVar(value=gui.recognize_switch1)
         checkbox(panel, "Also answer the original Nintendo Switch test hostname (ctest.cdn.nintendo.net)",
-                 self.switch1_var, wraplength=560).pack(anchor="w", fill="x", pady=(0, 2))
+                 self.switch1_var, wraplength=640).pack(anchor="w", fill="x", pady=(0, 2))
         self.diagnostics_var = tk.BooleanVar(value=gui.diagnostic_enabled)
         diag_ports_text = ", ".join(f"{label_text} {port}" for _transport, port, label_text in DIAGNOSTIC_PORTS)
         checkbox(panel, f"Watch extra ports ({diag_ports_text}) that never answer, to confirm nothing "
                         "besides DNS and HTTP leaves this PC",
-                 self.diagnostics_var, wraplength=560).pack(anchor="w", fill="x")
+                 self.diagnostics_var, wraplength=640).pack(anchor="w", fill="x")
 
         section("Network mode")
         self.dual_var = tk.BooleanVar(value=gui.dual_network)
-        checkbox(panel, "Dual-network mode: the PC keeps its internet on another adapter while the "
-                        "Switch 2 joins an offline access point on the adapter you apply the profile to. "
-                        "The app never changes the internet adapter, and stops the server if forwarding "
-                        "or sharing ever links the two networks.",
-                 self.dual_var, wraplength=560).pack(anchor="w", fill="x")
+        dual_box = checkbox(panel, "Dual-network mode: the PC keeps its internet on another adapter (never "
+                                   "changed by the app) while the Switch 2 joins an offline access point on the "
+                                   "profile adapter. The server stops if forwarding or sharing links them.",
+                            self.dual_var, wraplength=640)
+        dual_box.pack(anchor="w", fill="x")
+        self.strict_var = tk.BooleanVar(value=gui.strict_offline)
+        strict_box = checkbox(panel, "Strict offline mode: Start server needs fresh passes of Ethernet, Default "
+                                     "routes and Isolation, and the server stops if a later check fails or "
+                                     "cannot be read. (Check loader and Send JS always need them.)",
+                              self.strict_var, wraplength=640)
+        strict_box.pack(anchor="w", fill="x", pady=(2, 0))
+        if not can_edit:
+            # The startup checks and the watchdog belong to the mode the server started in.
+            dual_box.configure(state="disabled")
+            strict_box.configure(state="disabled")
+            label(panel, "Stop the server to change the network mode.", bg=BG, fg=MUTED, size=9).pack(
+                anchor="w", padx=(24, 0))
 
         # Custom LAN profile. The PC uses the first address; the Switch's is entered
         # on the console. Changes apply on restart, so editing them never rewrites
@@ -370,22 +385,30 @@ class AdvancedSettingsDialog:
         field(profile_row, 1, "Switch IP", self.switch_ip_var, 16)
         field(profile_row, 2, f"Prefix (/{MIN_PREFIX}-/{MAX_PREFIX})", self.prefix_var, 6, last=True)
         label(
-            panel, "Both private and in the same subnet (default 192.168.77.1 / 192.168.77.2 / 24). "
-            "To change them, restore the adapter's previous settings and remove the firewall rules "
-            "first; after restarting, apply the profile, add the rules, and give the console the "
-            "new addresses.",
-            bg=BG, fg=MUTED, size=9, wraplength=560
+            panel, "Private, in one subnet (default 192.168.77.1 / .2 / 24). Restore the adapter and remove "
+            "the firewall rules before changing; after restarting, apply the profile, add the rules and "
+            "update the console.",
+            bg=BG, fg=MUTED, size=9, wraplength=640
         ).pack(anchor="w", pady=(6, 0))
         if self.saved_profile != self.running_profile:
             label(
                 panel, f"⚠  Saved profile {self.describe(self.saved_profile)} is waiting for a restart; "
                 f"this session still uses {self.describe(self.running_profile)}.",
-                bg=BG, fg=AMBER, size=9, wraplength=560
+                bg=BG, fg=AMBER, size=9, wraplength=640
             ).pack(anchor="w", pady=(4, 0))
+
+        section("Your console (declared by you, not verified)")
+        console_row = tk.Frame(panel, bg=BG)
+        console_row.pack(fill="x")
+        self.saved_console = load_console_details()
+        self.firmware_var = tk.StringVar(value=self.saved_console["firmware"])
+        self.loader_var = tk.StringVar(value=self.saved_console["loader"])
+        field(console_row, 0, "Firmware, e.g. 20.4.0", self.firmware_var, 16)
+        field(console_row, 1, "Loader, e.g. CivSwitch Remote JS Loader", self.loader_var, 36, last=True)
 
         theme = get_theme()
         theme_row = tk.Frame(panel, bg=BG)
-        theme_row.pack(fill="x", pady=(12, 0))
+        theme_row.pack(fill="x", pady=(10, 0))
         label(theme_row, "Appearance", bg=BG, size=11, weight="bold").pack(side="left", padx=(0, 12))
         theme_mode_text = f"Dark mode ({'ON' if theme.mode == 'dark' else 'OFF'})"
         self.theme_button = button(theme_row, theme_mode_text, self.toggle_theme, small=True)
@@ -394,7 +417,7 @@ class AdvancedSettingsDialog:
             side="left", padx=(10, 0)
         )
 
-        self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=560)
+        self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=640)
         self.feedback.pack(anchor="w", pady=(6, 4))
 
         divider(panel).pack(fill="x", pady=(0, 12))
@@ -428,6 +451,22 @@ class AdvancedSettingsDialog:
                     "Restore previous settings), then change the LAN profile.")
         return None
 
+    def mode_change_blocker(self):
+        """Why the network mode cannot change yet, or None.
+
+        A running server keeps the checks of the mode it started in, and installed
+        firewall rules keep the scope of the old mode, so both must be cleared first.
+        """
+        if self.gui.responders is not None or self.gui.pending & {"start", "stop"}:
+            return "Stop the server first, then change the network mode."
+        if self.gui.firewall_rules_active is True:
+            return ("Remove the firewall rules first, then change the network mode and add them "
+                    "again, so their scope matches the new mode.")
+        if self.gui.firewall_rules_active is None:
+            return ("Windows has not confirmed whether the firewall rules are installed. Click Refresh "
+                    "in the Pre-flight check, then try again.")
+        return None
+
     def apply(self):
         # Every check runs before anything changes, so a refused Apply changes nothing.
         try:
@@ -436,6 +475,22 @@ class AdvancedSettingsDialog:
         except ValueError as exc:
             self.feedback.configure(text=str(exc))
             return
+        try:
+            console = {"firmware": validate_console_text(self.firmware_var.get()),
+                       "loader": validate_console_text(self.loader_var.get())}
+        except ValueError as exc:
+            self.feedback.configure(text=str(exc))
+            return
+        mode_changed = self.dual_var.get() != self.gui.dual_network
+        strict_changed = self.strict_var.get() != self.gui.strict_offline
+        if strict_changed and (self.gui.responders is not None or self.gui.pending & {"start", "stop"}):
+            self.feedback.configure(text="Stop the server first, then change Strict offline mode.")
+            return
+        if mode_changed:
+            blocker = self.mode_change_blocker()
+            if blocker:
+                self.feedback.configure(text=blocker)
+                return
         ports = None
         if self.gui.responders is None:
             try:
@@ -448,6 +503,11 @@ class AdvancedSettingsDialog:
                 return
             if ports[0] == ports[1]:
                 self.feedback.configure(text="DNS and HTTP ports must be different.")
+                return
+            if ports != (self.gui.dns_port, self.gui.http_port) and self.gui.firewall_rules_active is not False:
+                # Installed rules open the old ports; changing ports under them would leave a mismatch.
+                self.feedback.configure(text="Remove the firewall rules first, then change the ports and add "
+                                             "the rules again.")
                 return
         if profile != self.saved_profile:
             if profile != self.running_profile:
@@ -474,17 +534,29 @@ class AdvancedSettingsDialog:
             self.gui.dns_port = dns_port
             self.gui.http_port = http_port
             if changed_ports:
-                self.gui.log(
-                    f"Listener ports changed to UDP {dns_port} / TCP {http_port}. "
-                    "The GUI firewall rule is still fixed to UDP 53 / TCP 80."
-                )
+                self.gui.log(f"Listener ports changed to UDP {dns_port} / TCP {http_port}. Add firewall rules "
+                             "opens these ports.")
             self.gui.refresh_port_labels()
         self.gui.recognize_switch1 = self.switch1_var.get()
         self.gui.diagnostic_enabled = self.diagnostics_var.get()
-        if self.dual_var.get() != self.gui.dual_network:
+        if mode_changed:
             self.gui.dual_network = self.dual_var.get()
             self.gui.log("Dual-network mode " + ("on." if self.gui.dual_network else "off."))
             self.gui.refresh_setup()
+        if strict_changed:
+            self.gui.strict_offline = self.strict_var.get()
+            if not save_setting("strict_offline", self.gui.strict_offline):
+                self.gui.log("Could not save the Strict offline setting; it applies to this session only.")
+            self.gui.log("Strict offline mode " + ("on." if self.gui.strict_offline else "off."))
+        if mode_changed or strict_changed:
+            self.gui.refresh_mode_label()
+        if console != self.saved_console:
+            if save_console_details(**console):
+                self.gui.console_details = console
+                shown = ", ".join(f"{name} {value}" for name, value in console.items() if value) or "none"
+                self.gui.log(f"Console details saved (declared by you, not verified): {shown}.")
+            else:
+                self.gui.log("Could not save the console details.")
         self.gui.log("Advanced settings applied.")
         self.dismiss()
 

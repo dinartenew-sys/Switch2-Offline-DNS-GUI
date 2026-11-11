@@ -256,6 +256,28 @@ function Test-AddressInUse([string]$Address, [uint32]$Index) {
     return $false
 }
 
+function Get-ManualIPv4Entries([uint32]$Index) {
+    foreach ($store in @('ActiveStore', 'PersistentStore')) {
+        Read-ExistingItems { Get-NetIPAddress -AddressFamily IPv4 -PolicyStore $store } | Where-Object {
+            $_.InterfaceIndex -eq $Index -and [string]$_.PrefixOrigin -in @('Manual', '1')
+        } | ForEach-Object { [pscustomobject]@{ Store = $store; Address = $_ } }
+    }
+}
+
+function Test-ToolkitAddressConflict([uint32]$Index) {
+    # The one conflict a cleanup may fix: Windows has automatic IPv4 turned back on but
+    # still holds the profile address this toolkit applied. Any other manual address,
+    # or the static profile still in force, is left for the user, never removed.
+    $snapshot = Get-SelectedIpSnapshot $Index
+    if ($snapshot.Properties.GetIPv4Properties().IsDhcpEnabled -ne $true) { return $false }
+    $entries = @(Get-ManualIPv4Entries $Index)
+    if (-not $entries.Count) { return $false }
+    foreach ($entry in $entries) {
+        if ($entry.Address.IPAddress -ne $targetIp -or $entry.Address.PrefixLength -ne $TargetPrefix) { return $false }
+    }
+    return $true
+}
+
 function Assert-SelectedAdapterIndex([uint32]$Index) {
     if ((Get-SelectedAdapter).InterfaceIndex -ne $Index) { throw 'The adapter index changed.' }
 }
@@ -410,54 +432,32 @@ function Test-UsableRouterIPv4([Net.IPAddress]$Address) {
         -not ($bytes[0] -eq 169 -and $bytes[1] -eq 254)
 }
 
-function Invoke-AdapterRenew($Adapter) {
-    try {
-        $index = $Adapter.InterfaceIndex
-        $snapshot = Get-SelectedIpSnapshot $index
-        if ($snapshot.OperationalStatus -ne 'Up') {
-            throw 'Connect the Ethernet cable to your router before renewing IPv4.'
-        }
-        $properties = $snapshot.Properties
-        if ($properties.GetIPv4Properties().IsDhcpEnabled -ne $true) {
-            throw 'Renewing IPv4 requires the selected Ethernet adapter to use automatic IPv4 settings.'
-        }
-        $address = $properties.UnicastAddresses | Where-Object {
-            $_.DuplicateAddressDetectionState -eq 'Preferred' -and (Test-UsableRouterIPv4 $_.Address)
-        } | Select-Object -First 1
-        $gateway = $properties.GatewayAddresses | Where-Object {
-            Test-UsableRouterIPv4 $_.Address
-        } | Select-Object -First 1
-        if ($address -and $gateway) {
-            Write-Detail 'Router IPv4 is already ready.'
-            return 0
-        }
+function Test-RouterReady($Properties) {
+    # A usable (non-169.254) address and a router gateway; says nothing about DNS.
+    $address = @($Properties.UnicastAddresses | Where-Object {
+        [string]$_.DuplicateAddressDetectionState -eq 'Preferred' -and (Test-UsableRouterIPv4 $_.Address)
+    })
+    $gateway = @($Properties.GatewayAddresses | Where-Object { Test-UsableRouterIPv4 $_.Address })
+    return [bool]($address.Count -and $gateway.Count)
+}
 
-        $currentAdapter = Get-SelectedAdapter
-        $name = [string]$currentAdapter.Name
-        if ($currentAdapter.InterfaceIndex -ne $index -or $name -cne $Adapter.Name -or
-            -not $name -or $name -cne $name.Trim() -or $name -match '^[-/]|[\x00-\x1f\x7f*?"\\]') {
-            throw 'Windows could not safely target the selected Ethernet adapter by name.'
-        }
-    }
-    catch {
-        Write-Detail $_
-        return 50
-    }
-
+function Invoke-AdapterIpconfig([string]$Verb, [string]$Name) {
+    # Always names the adapter: a bare ipconfig /release or /renew would act on every adapter,
+    # including the internet one in dual-network mode.
     $process = [Diagnostics.Process]::new()
     try {
         $process.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) 'ipconfig.exe'
-        $process.StartInfo.Arguments = '/renew "{0}"' -f $name
+        $process.StartInfo.Arguments = '/{0} "{1}"' -f $Verb, $Name
         $process.StartInfo.UseShellExecute = $false
         $process.StartInfo.CreateNoWindow = $true
         $process.StartInfo.RedirectStandardOutput = $true
         $process.StartInfo.RedirectStandardError = $true
-        if (-not $process.Start()) { throw 'Windows could not start the IPv4 renewal request.' }
+        if (-not $process.Start()) { throw "Windows could not start the IPv4 $Verb request." }
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(20000)) {
             try { $process.Kill(); $null = $process.WaitForExit(1000) } catch {}
-            Write-Detail 'Windows did not finish renewing Ethernet IPv4 within 20 seconds.'
+            Write-Detail "Windows did not finish the Ethernet IPv4 $Verb within 20 seconds."
             return 52
         }
         if ($process.ExitCode -ne 0) {
@@ -478,6 +478,60 @@ function Invoke-AdapterRenew($Adapter) {
     finally { $process.Dispose() }
 }
 
+function Invoke-AdapterRenew($Adapter) {
+    # Always renews when asked: an address and a gateway alone do not show that the
+    # router's DNS works, so they are no reason to skip a requested recovery renewal.
+    try {
+        $index = $Adapter.InterfaceIndex
+        $snapshot = Get-SelectedIpSnapshot $index
+        if ($snapshot.OperationalStatus -ne 'Up') {
+            throw 'Connect the Ethernet cable to your router before renewing IPv4.'
+        }
+        $properties = $snapshot.Properties
+        if ($properties.GetIPv4Properties().IsDhcpEnabled -ne $true) {
+            throw 'Renewing IPv4 requires the selected Ethernet adapter to use automatic IPv4 settings.'
+        }
+
+        $currentAdapter = Get-SelectedAdapter
+        $name = [string]$currentAdapter.Name
+        if ($currentAdapter.InterfaceIndex -ne $index -or $name -cne $Adapter.Name -or
+            -not $name -or $name -cne $name.Trim() -or $name -match '^[-/]|[\x00-\x1f\x7f*?"\\]') {
+            throw 'Windows could not safely target the selected Ethernet adapter by name.'
+        }
+    }
+    catch {
+        Write-Detail $_
+        return 50
+    }
+
+    $result = Invoke-AdapterIpconfig 'renew' $name
+    if ($result -eq 52) { return 52 }
+    $ready = $false
+    try { $ready = Test-RouterReady (Get-SelectedIpSnapshot $index).Properties } catch { $ready = $false }
+    if ($ready) {
+        Write-Detail 'Windows reports a router address and gateway for this adapter.'
+        return 0
+    }
+    # Fallback, once and for this adapter only: a lease that renewal could not refresh
+    # is dropped and requested again. Nothing else on the PC is touched.
+    Write-Detail 'Renewal left this adapter without a router address. Releasing and renewing this adapter once.'
+    if ((Invoke-AdapterIpconfig 'release' $name) -ne 0) {
+        Write-Detail 'Windows could not release this adapter''s address; the restored settings are unchanged.'
+        return 51
+    }
+    return (Invoke-AdapterIpconfig 'renew' $name)
+}
+
+function Format-Configuration($Config) {
+    $address = if ($Config.Mode -eq 'dhcp') { 'automatic IPv4' }
+        elseif ($Config.Address) { "static $($Config.Address)/$(Get-PrefixLength $Config.Mask)" }
+        else { 'static, no address' }
+    $gateway = if ($Config.Gateway) { ", gateway $($Config.Gateway)" } else { '' }
+    $dns = if (@($Config.Dns).Count) { 'manual DNS ' + (@($Config.Dns) -join ', ') }
+        elseif ($Config.Mode -eq 'dhcp') { 'automatic DNS' } else { 'no DNS servers' }
+    return "$address$gateway, $dns"
+}
+
 function Invoke-LanAction {
     try {
         $adapter = Get-SelectedAdapter
@@ -485,38 +539,6 @@ function Invoke-LanAction {
     catch {
         Write-Detail $_
         return 30
-    }
-    if ($Action -eq 'cleanup') {
-        try {
-            $index = $adapter.InterfaceIndex
-            Write-Detail "Force-resetting adapter to DHCP..."
-            Assert-SelectedAdapterIndex $index
-
-            # Remove all manual addresses
-            foreach ($store in @('ActiveStore', 'PersistentStore')) {
-                $addresses = Read-ExistingItems { Get-NetIPAddress -AddressFamily IPv4 -PolicyStore $store } | Where-Object {
-                    $_.InterfaceIndex -eq $index
-                }
-                foreach ($address in $addresses) {
-                    if ([string]$address.PrefixOrigin -in @('Manual', '1')) {
-                        Write-Detail "Removing $([string]$address.IPAddress)/$($address.PrefixLength)..."
-                        $null = Remove-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -IPAddress $address.IPAddress -PolicyStore $store -Confirm:$false -ErrorAction Stop
-                    }
-                }
-            }
-
-            Write-Detail "Setting adapter to DHCP..."
-            $null = Set-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4 -Dhcp Enabled -Confirm:$false -ErrorAction Stop
-
-            Write-Detail "Renewing DHCP address..."
-            Start-Sleep -Milliseconds 500
-            $result = Invoke-AdapterRenew $adapter
-            return $result
-        }
-        catch {
-            Write-Detail $_
-            return 36
-        }
     }
     if ($Action -eq 'renew') { return (Invoke-AdapterRenew $adapter) }
     $index = $adapter.InterfaceIndex
@@ -539,10 +561,36 @@ function Invoke-LanAction {
     }
 
     try {
+        if ($Action -eq 'cleanup') {
+            # Recovery for a failed Restore only: it needs a verified backup to restore
+            # afterwards, and removes nothing but the toolkit's own profile address.
+            if ($null -eq $previous) {
+                Write-Detail 'No saved backup exists for this adapter, so there is nothing to recover.'
+                return 32
+            }
+            try {
+                if (-not (Test-ToolkitAddressConflict $index)) {
+                    Write-Detail 'The adapter holds IPv4 settings other than the leftover profile address, so nothing was removed.'
+                    return 45
+                }
+                foreach ($entry in @(Get-ManualIPv4Entries $index)) {
+                    Assert-SelectedAdapterIndex $index
+                    Write-Detail "Removing the leftover profile address $targetIp/$TargetPrefix ($($entry.Store))."
+                    $null = Remove-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -IPAddress $targetIp -PolicyStore $entry.Store -Confirm:$false -ErrorAction Stop
+                }
+                return 0
+            }
+            catch {
+                Write-Detail $_
+                return 45
+            }
+        }
         if ($Action -eq 'restore') {
             if ($null -eq $previous) { return 32 }
+            Write-Detail "Saved settings: $(Format-Configuration $saved)."
             try {
                 $current = Read-Configuration $index -AllowEmptyStatic
+                Write-Detail "Before restore: $(Format-Configuration $current)."
                 Assert-SupportedLiveSettings $adapter $current
                 if ($saved.Mode -eq 'static' -and (Test-AddressInUse $saved.Address $index)) {
                     throw 'The original IPv4 address is currently assigned to another adapter.'
@@ -553,8 +601,14 @@ function Invoke-LanAction {
             }
             catch {
                 Write-Detail $_
+                # Only a leftover profile address is a conflict the app may clear for itself.
+                $recoverable = $false
+                try { $recoverable = Test-ToolkitAddressConflict $index } catch { $recoverable = $false }
+                if ($recoverable) { return 44 }
                 return 36
             }
+            try { Write-Detail "After restore: $(Format-Configuration (Read-Configuration $index))." }
+            catch { Write-Detail 'Windows reports the saved settings.' }
             try { $key.DeleteValue($id) } catch { Write-Detail $_; return 39 }
             if ($saved.Mode -eq 'dhcp') { return (Invoke-AdapterRenew $adapter) }
             return 0

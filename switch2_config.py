@@ -8,10 +8,18 @@ file the theme uses; reads fall back to the default when it is missing or invali
 
 import ipaddress
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 PREFS_FILE = Path.home() / ".switch2_prefs.json"
+APP_FOLDER_NAME = "Switch2OfflineDnsGui"
+
+
+def app_data_dir() -> Path:
+    """The per-user folder for logs, history and the payload library (not created here)."""
+    return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / APP_FOLDER_NAME
 
 DEFAULT_PC_IP = "192.168.77.1"
 DEFAULT_SWITCH_IP = "192.168.77.2"
@@ -82,21 +90,84 @@ def load_profile() -> LanProfile:
         return DEFAULT_PROFILE
 
 
-def save_profile(profile: LanProfile) -> bool:
-    """Persist the profile, keeping any other preference keys (such as the theme)."""
-    data = {}
+def load_setting(name: str, default: bool) -> bool:
+    """A saved on/off preference, or `default` when it is missing or unreadable."""
+    try:
+        value = json.loads(PREFS_FILE.read_text(encoding="utf-8"))["settings"][name]
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return default
+    return value if isinstance(value, bool) else default
+
+
+def save_setting(name: str, value: bool) -> bool:
+    """Persist one on/off preference, keeping every other key."""
+    data = _read_prefs()
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    settings[name] = bool(value)
+    data["settings"] = settings
+    return _write_prefs(data)
+
+
+# Console details the user types in. The app cannot read them from the console, so
+# they are shown everywhere as declared, never as verified.
+CONSOLE_FIELDS = ("firmware", "loader")
+MAX_CONSOLE_TEXT = 64
+
+
+def validate_console_text(value) -> str:
+    """Plain, short text for a declared console detail; ValueError otherwise."""
+    text = " ".join(str(value).split())
+    if len(text) > MAX_CONSOLE_TEXT:
+        raise ValueError(f"Keep console details under {MAX_CONSOLE_TEXT} characters.")
+    if any(not character.isprintable() for character in text):
+        raise ValueError("Console details can only contain ordinary text.")
+    return text
+
+
+def load_console_details() -> dict:
+    """The declared console details, each "" when not entered or unreadable."""
+    try:
+        saved = json.loads(PREFS_FILE.read_text(encoding="utf-8"))["console"]
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        saved = {}
+    details = {}
+    for name in CONSOLE_FIELDS:
+        try:
+            details[name] = validate_console_text(saved.get(name, "")) if isinstance(saved, dict) else ""
+        except ValueError:
+            details[name] = ""
+    return details
+
+
+def save_console_details(**details) -> bool:
+    data = _read_prefs()
+    data["console"] = {name: validate_console_text(details.get(name, "")) for name in CONSOLE_FIELDS}
+    return _write_prefs(data)
+
+
+def _read_prefs() -> dict:
     try:
         if PREFS_FILE.exists():
             loaded = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                data = loaded
+                return loaded
     except (OSError, json.JSONDecodeError):
-        data = {}
-    data["lan_profile"] = {
-        "pc_ip": profile.pc_ip, "switch_ip": profile.switch_ip, "prefix": profile.prefix,
-    }
+        pass
+    return {}
+
+
+def _write_prefs(data: dict) -> bool:
     try:
         PREFS_FILE.write_text(json.dumps(data), encoding="utf-8")
         return True
     except OSError:
         return False
+
+
+def save_profile(profile: LanProfile) -> bool:
+    """Persist the profile, keeping any other preference keys (such as the theme)."""
+    data = _read_prefs()
+    data["lan_profile"] = {
+        "pc_ip": profile.pc_ip, "switch_ip": profile.switch_ip, "prefix": profile.prefix,
+    }
+    return _write_prefs(data)

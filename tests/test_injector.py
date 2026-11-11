@@ -156,5 +156,58 @@ class InjectorTests(unittest.TestCase):
             self.assertTrue(result.truncated)
 
 
+
+class InterfaceBindingTests(unittest.TestCase):
+    def test_connection_is_made_from_the_requested_source_address(self):
+        import socket
+        import threading
+
+        from switch2_injector import connect
+
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        self.addCleanup(server.close)
+        peers = []
+
+        def accept():
+            connection, peer = server.accept()
+            peers.append(peer[0])
+            connection.close()
+
+        worker = threading.Thread(target=accept)
+        worker.start()
+        with connect("127.0.0.1", server.getsockname()[1], timeout=3, source="127.0.0.1") as connection:
+            self.assertEqual(connection.getsockname()[0], "127.0.0.1")
+        worker.join(5)
+        self.assertEqual(peers, ["127.0.0.1"])
+
+    def test_interface_index_pins_the_socket_in_network_byte_order(self):
+        import socket
+        import struct
+        from unittest import mock
+
+        import switch2_injector
+
+        fake = mock.MagicMock()
+        with mock.patch.object(switch2_injector.socket, "socket", return_value=fake):
+            switch2_injector.connect("192.168.77.2", 9026, timeout=1, source="192.168.77.1", interface_index=7)
+        fake.setsockopt.assert_called_once_with(socket.IPPROTO_IP, 31, struct.pack("!I", 7))
+        fake.bind.assert_called_once_with(("192.168.77.1", 0))
+        fake.connect.assert_called_once_with(("192.168.77.2", 9026))
+
+    def test_failed_connect_closes_the_socket(self):
+        from unittest import mock
+
+        import switch2_injector
+
+        fake = mock.MagicMock()
+        fake.connect.side_effect = OSError("unreachable")
+        with mock.patch.object(switch2_injector.socket, "socket", return_value=fake), \
+                self.assertRaises(OSError):
+            switch2_injector.connect("192.168.77.2", 9026, timeout=1)
+        fake.close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
