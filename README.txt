@@ -536,6 +536,13 @@ the tested tool versions once with:
 Copy that one file to any Windows PC and double-click it - the PowerShell
 helpers are bundled inside.
 
+Faster start-up: "build_exe.bat onedir" runs the same checks but builds a
+folder, dist\Switch2_Offline_DNS_GUI\, holding the exe and its files
+already unpacked. A single-file exe unpacks itself to a temporary folder
+on every launch; the folder build skips that. On the PC it was measured on,
+the demo window appeared in about 0.18 s instead of 0.7 s. Copy the whole
+folder, not just the exe inside it.
+
 Every build names itself. The window title ends with "build 3178db8
 (2026-11-10)" - the git commit it was built from and the build date - and
 the Activity log, each session log file and the Copy diagnostics report

@@ -58,6 +58,15 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn(r"python tools\check_smoke.py build\smoke.json", self.script)
 
 
+    def test_the_optional_folder_build_keeps_the_same_gates(self):
+        self.assertIn('if /i "%~1"=="onedir"', self.script)
+        self.assertIn(r'set "EXE=dist\Switch2_Offline_DNS_GUI\Switch2_Offline_DNS_GUI.exe"', self.script)
+        self.assertIn("--%MODE% --windowed", self.script)
+        self.assertIn('start "" /wait "%EXE%" --smoke-test', self.script)
+        # The lock check and the gates run before PyInstaller in both modes.
+        self.assertLess(self.script.index('>>"%EXE%"'), self.script.index("python -m unittest"))
+
+
 class SmokeResultTests(unittest.TestCase):
     def check(self, result):
         sys.path.insert(0, str(APP_FOLDER / "tools"))

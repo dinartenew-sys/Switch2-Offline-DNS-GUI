@@ -1,15 +1,26 @@
 @echo off
 rem Builds dist\Switch2_Offline_DNS_GUI.exe - a single file that runs without Python installed.
+rem "build_exe.bat onedir" builds dist\Switch2_Offline_DNS_GUI\ instead: a folder with the exe
+rem and its files already unpacked, which starts faster because nothing is extracted at launch.
 rem Needs the tools in requirements-build.txt:  python -m pip install -r requirements-build.txt
 rem Also needs PSScriptAnalyzer:  Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser
 setlocal
 cd /d "%~dp0"
+set "MODE=onefile"
+set "EXE=dist\Switch2_Offline_DNS_GUI.exe"
+if /i "%~1"=="onedir" (
+    set "MODE=onedir"
+    set "EXE=dist\Switch2_Offline_DNS_GUI\Switch2_Offline_DNS_GUI.exe"
+) else if not "%~1"=="" (
+    echo Unknown option "%~1". Use build_exe.bat for one file, or build_exe.bat onedir for a folder.
+    exit /b 1
+)
 rem A running copy of the app locks the exe, so PyInstaller could not replace it and the
 rem old build would stay in dist. Opening it for append (without writing) fails while it
 rem is locked, so stop here before anything is built or stamped.
-if exist "dist\Switch2_Offline_DNS_GUI.exe" (
-    2>nul (>>"dist\Switch2_Offline_DNS_GUI.exe" (call )) || (
-        echo The app is open, so Windows has dist\Switch2_Offline_DNS_GUI.exe locked.
+if exist "%EXE%" (
+    2>nul (>>"%EXE%" (call )) || (
+        echo The app is open, so Windows has %EXE% locked.
         echo Close the app completely, then run build_exe.bat again. Nothing was built.
         exit /b 1
     )
@@ -30,7 +41,7 @@ if not exist build mkdir build
 rem The manifest lets the exe detect a missing or mismatched helper at start-up.
 python switch2_resources.py build\resources.json || (echo A required file is missing - not building. & exit /b 1)
 echo Build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%)
-python -m PyInstaller --noconfirm --clean --onefile --windowed ^
+python -m PyInstaller --noconfirm --clean --%MODE% --windowed ^
     --optimize 2 ^
     --name Switch2_Offline_DNS_GUI ^
     --icon "%~dp0app_icon.ico" ^
@@ -43,12 +54,12 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --add-data "%~dp0switch2_lan.ps1;." ^
     --add-data "%~dp0README.txt;." ^
     Switch2_Offline_DNS_GUI.pyw || (
-        echo PyInstaller failed, so dist\Switch2_Offline_DNS_GUI.exe was NOT updated.
+        echo PyInstaller failed, so %EXE% was NOT updated.
         exit /b 1
     )
 rem Smoke-test the new exe itself: it checks its bundled files and Tk, writes the result
 rem and exits, without elevation, a window or any network change.
 if exist build\smoke.json del build\smoke.json
-start "" /wait "dist\Switch2_Offline_DNS_GUI.exe" --smoke-test "%~dp0build\smoke.json"
+start "" /wait "%EXE%" --smoke-test "%~dp0build\smoke.json"
 python tools\check_smoke.py build\smoke.json || (echo The built exe failed its smoke test. See build\smoke.json. & exit /b 1)
-echo Built dist\Switch2_Offline_DNS_GUI.exe - build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%).
+echo Built %EXE% - build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%).
