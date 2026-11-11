@@ -551,6 +551,66 @@ class MainWindowTests(unittest.TestCase):
         self.assertIn("earlier line(s) removed from this view", first)
         self.assertEqual(self.gui.log_view.get("1.0", "end").count("removed from this view"), 1)
 
+    def test_a_burst_of_log_lines_does_not_hold_back_other_events(self):
+        app = load_gui()
+        self.wait_until_idle()
+        self.gui.backup_saved = False
+        for number in range(5000):
+            self.gui.log(f"burst {number}")
+        self.gui.events.put(("backup_state", True))
+        # One tick handles the whole burst and the event queued after it.
+        self.gui.process_events()
+        self.assertIs(self.gui.backup_saved, True)
+        text = self.gui.log_view.get("1.0", "end")
+        self.assertIn("burst 4999", text)
+        self.assertNotIn("burst 0\n", text)
+        self.assertLessEqual(int(self.gui.log_view.index("end-1c").split(".")[0]), app.MAX_VIEW_LINES + 2)
+
+    def test_a_dns_burst_queues_one_activity_event_and_counts_every_request(self):
+        import queue
+
+        app = load_gui()
+        events = queue.Queue()
+        tally = app.ActivityTally("session", events)
+
+        def burst():
+            for _ in range(500):
+                tally.blocked("a.example", 1, "BLOCKED", "12:00:00")
+                tally.console("dns", "12:00:00")
+
+        workers = [threading.Thread(target=burst) for _ in range(8)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual(events.qsize(), 1)
+        first_seen, blocked = tally.take()
+        self.assertEqual((first_seen, blocked[("a.example", 1)]["count"]), ({"dns": "12:00:00"}, 4000))
+        tally.console("http", "12:00:01")
+        self.assertEqual(events.qsize(), 2)
+
+    def test_unmerged_dns_counts_still_reach_the_stop_summary(self):
+        import queue
+
+        app = load_gui()
+        session = self.gui.session = object()
+        tally = self.gui.activity_tally = app.ActivityTally(session, queue.Queue())  # never processed
+        for _ in range(3):
+            tally.blocked("x.example", 1, "BLOCKED", "12:00:01")
+        self.gui.log_blocked_dns_summary()
+        self.wait_until(lambda: "x.example (A) - 3 requests" in self.gui.log_view.get("1.0", "end"))
+
+    def test_activity_from_an_earlier_server_session_is_ignored(self):
+        import queue
+
+        app = load_gui()
+        old = app.ActivityTally(object(), queue.Queue())
+        old.blocked("x.example", 1, "BLOCKED", "12:00:01")
+        old.console("dns", "12:00:01")
+        self.gui.session = object()
+        self.gui.merge_activity(old)
+        self.assertEqual((self.gui.blocked_dns, self.gui.wired_test_times), ({}, {}))
+
     def test_export_preview_redacts_by_default(self):
         from switch2_tool_dialogs import ExportPreviewDialog
 

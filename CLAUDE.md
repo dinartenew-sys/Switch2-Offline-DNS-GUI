@@ -72,6 +72,9 @@ If the app doesn't run with admin privileges from startup, Windows UAC prompts c
 ### Tests that touch Windows
 Never let a test change real networking or write to the real app-data folder: GUI tests patch `LOCALAPPDATA`, the prefs file and every Windows read. PowerShell helper logic is tested through `tests/support.py:run_ps_functions`, which extracts named functions from a `.ps1` with the PowerShell parser and runs them against fakes. Demo mode (`--demo`) and `--smoke-test` run without elevation, so they are the safe way to launch the app or the built exe from an agent shell.
 
+### GUI event queue
+`log()` appends to a locked line buffer and queues one `"lines"` event per batch, and responder DNS/HTTP activity is counted in an `ActivityTally` that queues one `"activity"` event per batch. Keep it that way: a per-request event let a 20,000-request loopback burst delay other events by 7 s. Status, completion and safety events still go through the queue one by one, in order.
+
 ## Workflow Preferences
 
 ### Testing
