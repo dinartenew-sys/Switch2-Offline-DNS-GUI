@@ -50,12 +50,12 @@ class BuildScriptTests(unittest.TestCase):
         for name in REQUIRED_FILES:
             with self.subTest(name=name):
                 self.assertIn(f'--add-data "%~dp0{name};."', self.script)
-        self.assertIn(f'--add-data "%~dp0build\{MANIFEST_NAME};."', self.script)
-        self.assertIn(f"python switch2_resources.py build\{MANIFEST_NAME}", self.script)
+        self.assertIn(rf'--add-data "%~dp0build\{MANIFEST_NAME};."', self.script)
+        self.assertIn(rf"python switch2_resources.py build\{MANIFEST_NAME}", self.script)
 
     def test_the_built_exe_is_smoke_tested(self):
-        self.assertIn('--smoke-test "%~dp0build\smoke.json"', self.script)
-        self.assertIn("python tools\check_smoke.py build\smoke.json", self.script)
+        self.assertIn(r'--smoke-test "%~dp0build\smoke.json"', self.script)
+        self.assertIn(r"python tools\check_smoke.py build\smoke.json", self.script)
 
 
 class SmokeResultTests(unittest.TestCase):
