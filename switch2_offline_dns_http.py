@@ -156,8 +156,14 @@ class WebHandler(BaseHTTPRequestHandler):
 
 class WebServer(ClientRestriction, ThreadingHTTPServer):
     test_hosts = frozenset({SWITCH2_HOST})
+    # HTTPServer turns address reuse on; Windows rejects that together with exclusive use.
+    allow_reuse_address = False
 
     def server_bind(self):
+        # Own the port outright, so a second copy of the app (or anything else) cannot
+        # bind over it and silently take the console's requests.
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         # HTTPServer.server_bind resolves a hostname that the responder never uses.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
@@ -190,9 +196,10 @@ class DiagnosticUDPServer(ExclusiveAddressServer, ClientRestriction, socketserve
     daemon_threads = True
 
 
-class DiagnosticTCPServer(ClientRestriction, socketserver.ThreadingTCPServer):
+class DiagnosticTCPServer(ExclusiveAddressServer, ClientRestriction, socketserver.ThreadingTCPServer):
+    # Exclusive on purpose: a port a Windows service already owns must be skipped,
+    # never bound over.
     daemon_threads = True
-    allow_reuse_address = True
     request_queue_size = 32
 
 
