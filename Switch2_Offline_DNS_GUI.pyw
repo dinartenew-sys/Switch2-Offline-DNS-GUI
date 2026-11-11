@@ -766,8 +766,8 @@ class SwitchGui:
             return "Next (3 of 5): click Run full sequence (firewall rules, server, PC self-test)."
         if len(self.wired_test_times) < 2:
             return "Next (4 of 5): run the wired connection test on the Switch 2."
-        return ("Next (5 of 5): optionally send a payload you have reviewed. When finished, stop the server, "
-                "remove the firewall rules and Restore previous settings.")
+        return ("Next (5 of 5): optionally send a payload you have reviewed. When finished, stop the server "
+                "and Restore previous settings (it removes the firewall rules too).")
 
     def refresh_guide(self):
         if self.router_watch is None and not self.closing:
@@ -1639,6 +1639,17 @@ class SwitchGui:
             action, self.log, interface_alias=interface_alias, local_ip=self.host, remote_ip=self.switch_ip,
             dns_port=ports[0], http_port=ports[1]))
 
+    def remove_firewall_after_restore(self):
+        """The rules only serve the offline profile that Restore just took off, so remove them too.
+
+        Rules that could not be read (None) are removed as well: removal only touches this
+        app's own rule names. A failed removal stays visible and Remove still works by hand.
+        """
+        if self.firewall_rules_active is False or self.responders is not None or "firewall" in self.pending:
+            return
+        self.log("Removing the app's firewall rules too, since the offline LAN profile is no longer applied.")
+        self.firewall("remove")
+
     def finish(self, operation, result):
         self.pending.discard(operation)
         if operation == "start":
@@ -1712,6 +1723,7 @@ class SwitchGui:
             if not self.closing:
                 if status == "ready" and action == "restore":
                     self.watch_router_after_restore()
+                    self.remove_firewall_after_restore()
                 self.refresh_lan_adapters()
         elif operation == "firewall":
             action = self.firewall_action
