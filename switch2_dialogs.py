@@ -59,9 +59,13 @@ def show_dialog(window, root):
 
 
 class LanSettingsDialog:
-    def __init__(self, root, refresh, change, dismiss, renew, profile_text=None):
+    def __init__(self, root, refresh, change, dismiss, renew, profile_text=None, dual_network=False):
         self.adapters = ()
         self.busy = False
+        # Only dual-network mode refuses an adapter with a gateway: there it is the
+        # internet adapter. Otherwise the dock's router gives the adapter a gateway,
+        # and applying (then Restore) is the normal flow.
+        self.dual_network = dual_network
         self.attempted_change = False
         self.error_text = ""
         self.change = change
@@ -116,8 +120,9 @@ class LanSettingsDialog:
 
     def update_controls(self):
         adapter = self.selected()
+        refused = adapter is not None and self.dual_network and adapter.carries_internet
         can_apply = (not self.busy and adapter is not None and adapter.has_backup is not True
-                     and not adapter.carries_internet)
+                     and not refused)
         can_restore = not self.busy and adapter is not None and adapter.has_backup is not False
         self.apply.configure(
             state="normal" if can_apply else "disabled", bg=ACCENT if can_apply else "#26364A"
@@ -130,9 +135,9 @@ class LanSettingsDialog:
                 None: "Backup status is unavailable. Windows will check before making changes.",
             }[adapter.has_backup]
             color = MUTED
-            if adapter.carries_internet and adapter.has_backup is not True:
-                message = ("This adapter carries your internet connection. Choose the adapter "
-                           "connected to the dock or the offline access point.")
+            if refused and adapter.has_backup is not True:
+                message = ("Dual-network mode: this adapter carries your internet connection. "
+                           "Choose the adapter connected to the offline access point.")
                 color = AMBER
             self.adapter_status.configure(text=message, fg=color)
 

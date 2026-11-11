@@ -166,6 +166,17 @@ class LanTests(unittest.TestCase):
         self.assertIn("10.0.0.1/30", messages[-1])
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_only_a_dual_network_apply_asks_the_helper_to_refuse_the_internet_adapter(self):
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(0)) as helper:
+            run_lan("apply", ADAPTER_ID, lambda line: None)
+            run_lan("apply", ADAPTER_ID, lambda line: None, refuse_internet_adapter=True)
+            run_lan("restore", ADAPTER_ID, lambda line: None, refuse_internet_adapter=True)
+        sent = [call.args for call in helper.call_args_list]
+        self.assertNotIn("-RefuseInternetAdapter", sent[0])
+        self.assertIn("-RefuseInternetAdapter", sent[1])
+        self.assertNotIn("-RefuseInternetAdapter", sent[2])
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
     def test_apply_to_the_internet_adapter_is_refused(self):
         messages = []
         with mock.patch("switch2_lan.run_helper", return_value=helper_result(42)):

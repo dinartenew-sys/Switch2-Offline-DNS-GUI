@@ -967,6 +967,7 @@ class SwitchGui:
         self.lan_dialog = LanSettingsDialog(
             self.root, self.refresh_lan_adapters, self.change_lan, self.dismiss_lan_settings, self.renew_ipv4,
             profile_text=f"{self.host} / {profile_mask}    •    No IPv4 gateway or DNS servers",
+            dual_network=self.dual_network,
         )
         self.lan_dialog.choice.bind("<<ComboboxSelected>>", lambda event: self.refresh_renew_buttons(), add="+")
         if self.router_watch is not None and not self.router_watch.is_set():
@@ -1004,6 +1005,7 @@ class SwitchGui:
         dialog.set_busy(True)
         dialog.done.configure(state="disabled")
         dialog.show_feedback("Waiting for Windows…", AMBER)
+        refuse_internet_adapter = self.dual_network
 
         def update_adapter():
             messages = []
@@ -1013,7 +1015,8 @@ class SwitchGui:
                 self.log(message)
 
             self.log(f"Requesting {action} for the Ethernet adapter {adapter.name}.")
-            status = run_lan(action, adapter.id, report, target_ip=self.host, prefix=self.prefix)
+            status = run_lan(action, adapter.id, report, target_ip=self.host, prefix=self.prefix,
+                             refuse_internet_adapter=refuse_internet_adapter)
             if action != "restore" or status != "ready":
                 self.report_lan_ipv4(generation, adapter.id)
             if status == "ready":

@@ -49,8 +49,8 @@ ERRORS = {
     37: "Another LAN operation is in progress. Wait for it to finish, then try again.",
     38: "Another adapter already has the profile IP address. Review the adapters before trying again.",
     39: "Windows changed the IPv4 settings, but the app could not remove the previous-settings backup.",
-    42: "The selected adapter carries your internet connection (it has a default gateway). "
-        "Choose the adapter connected to the dock or the offline access point.",
+    42: "Dual-network mode: the selected adapter carries your internet connection (it has a "
+        "default gateway). Choose the adapter connected to the offline access point.",
     43: "The configured LAN profile address is not a valid IPv4 address. Check Advanced settings.",
     50: "Windows could not prepare the restored Ethernet adapter for IPv4 renewal.",
     51: "Windows could not renew Ethernet IPv4.",
@@ -149,12 +149,15 @@ def list_lan_adapters() -> tuple[LanAdapter, ...]:
 
 def run_lan(
     action: str, adapter_id: str, log: Callable[[str], None], *,
-    target_ip: str = "192.168.77.1", prefix: int = 24, retry_restore: bool = True
+    target_ip: str = "192.168.77.1", prefix: int = 24, retry_restore: bool = True,
+    refuse_internet_adapter: bool = False,
 ) -> LanStatus:
     """Request a LAN operation for one wired adapter.
 
     target_ip/prefix are the profile address and subnet to apply; they default to
     the historical 192.168.77.1/24 and are ignored by the renew and cleanup actions.
+    refuse_internet_adapter (dual-network mode) makes Apply refuse an adapter that
+    has a default gateway, since there that adapter carries the PC's internet.
     """
     if action not in {"apply", "restore", "renew", "cleanup"}:
         raise ValueError(f"Unsupported LAN action: {action}")
@@ -172,10 +175,11 @@ def run_lan(
     else:
         log("Renewing Ethernet IPv4…")
     try:
-        result = run_helper(
-            __file__, "-Action", action, "-AdapterId", adapter_id,
-            "-TargetIp", target_ip, "-TargetPrefix", str(prefix),
-        )
+        arguments = ["-Action", action, "-AdapterId", adapter_id,
+                     "-TargetIp", target_ip, "-TargetPrefix", str(prefix)]
+        if action == "apply" and refuse_internet_adapter:
+            arguments.append("-RefuseInternetAdapter")
+        result = run_helper(__file__, *arguments)
     except OSError as error:
         log(f"Could not start the LAN helper: {error}")
         return "failed"

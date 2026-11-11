@@ -12,6 +12,10 @@ param(
     [string]$TargetIp = '192.168.77.1',
     [ValidateRange(16, 30)]
     [int]$TargetPrefix = 24,
+    # Dual-network mode: refuse an adapter with a default gateway, because there it is
+    # the one carrying the PC's internet. Off otherwise: applying the profile to the
+    # adapter on the dock's router is the normal flow, and Restore puts the gateway back.
+    [switch]$RefuseInternetAdapter,
     [switch]$Elevated
 )
 
@@ -557,7 +561,7 @@ function Invoke-LanAction {
         }
 
         try {
-            if ($null -eq $previous -and (Test-DefaultRoute $index)) {
+            if ($RefuseInternetAdapter -and $null -eq $previous -and (Test-DefaultRoute $index)) {
                 Write-Detail 'The selected adapter has a default gateway, so it carries the internet connection.'
                 return 42
             }
