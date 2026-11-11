@@ -104,6 +104,13 @@ What's new in v3.8
   of extra ports (NTP 123, HTTPS 443) that only confirms nothing besides
   the DNS/HTTP connection test reaches this PC - neither ever changes
   Windows Firewall. See "Advanced settings".
+- Custom LAN profile (Advanced settings): the PC IP, the Switch IP and the
+  subnet prefix default to 192.168.77.1 / 192.168.77.2 / 24 but can be
+  changed, for example to 10.0.0.1 / 10.0.0.2. Both addresses must be
+  private and in the same subnet (prefix /16 to /30). The app sets only the
+  PC adapter; enter the matching address on the console yourself. Changes
+  are saved and apply the next time the app starts; after changing them,
+  re-apply the LAN profile and the firewall rules.
 - A session log file, a Copy log button, and a clear "All clear" message
   once the server is stopped, the firewall rules are removed, and the
   Ethernet profile is restored. See "Activity log and session file".

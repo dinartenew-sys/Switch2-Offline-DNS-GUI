@@ -47,10 +47,11 @@ ERRORS = {
     35: "Applying the LAN settings failed and rollback was incomplete. Use Restore previous settings to retry.",
     36: "Windows could not restore the IPv4 settings. The backup is still available for another attempt.",
     37: "Another LAN operation is in progress. Wait for it to finish, then try again.",
-    38: "Another adapter already has 192.168.77.1. Review the adapters before trying again.",
+    38: "Another adapter already has the profile IP address. Review the adapters before trying again.",
     39: "Windows changed the IPv4 settings, but the app could not remove the previous-settings backup.",
     42: "The selected adapter carries your internet connection (it has a default gateway). "
         "Choose the adapter connected to the dock or the offline access point.",
+    43: "The configured LAN profile address is not a valid IPv4 address. Check Advanced settings.",
     50: "Windows could not prepare the restored Ethernet adapter for IPv4 renewal.",
     51: "Windows could not renew Ethernet IPv4.",
     52: "Windows timed out while renewing Ethernet IPv4.",
@@ -61,7 +62,7 @@ ERRORS = {
 NO_ROUTER_ADDRESS = {50, 51, 52}
 
 PENDING = {
-    ("apply", 40): "CIVSWITCH LAN settings were saved. Waiting for Windows to activate 192.168.77.1/24.",
+    ("apply", 40): "CIVSWITCH LAN settings were saved. Waiting for Windows to activate the LAN profile.",
     ("restore", 41): "Previous IPv4 settings were saved. Retry Restore previous settings after the adapter reconnects.",
 }
 
@@ -126,9 +127,14 @@ def list_lan_adapters() -> tuple[LanAdapter, ...]:
 
 
 def run_lan(
-    action: str, adapter_id: str, log: Callable[[str], None], *, retry_restore: bool = True
+    action: str, adapter_id: str, log: Callable[[str], None], *,
+    target_ip: str = "192.168.77.1", prefix: int = 24, retry_restore: bool = True
 ) -> LanStatus:
-    """Request a LAN operation for one wired adapter."""
+    """Request a LAN operation for one wired adapter.
+
+    target_ip/prefix are the profile address and subnet to apply; they default to
+    the historical 192.168.77.1/24 and are ignored by the renew and cleanup actions.
+    """
     if action not in {"apply", "restore", "renew", "cleanup"}:
         raise ValueError(f"Unsupported LAN action: {action}")
     adapter_id = str(UUID(adapter_id))
@@ -145,7 +151,10 @@ def run_lan(
     else:
         log("Renewing Ethernet IPv4…")
     try:
-        result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id)
+        result = run_helper(
+            __file__, "-Action", action, "-AdapterId", adapter_id,
+            "-TargetIp", target_ip, "-TargetPrefix", str(prefix),
+        )
     except OSError as error:
         log(f"Could not start the LAN helper: {error}")
         return "failed"
@@ -160,7 +169,7 @@ def run_lan(
 
     if result.returncode == 0:
         if action == "apply":
-            report("Applied CIVSWITCH LAN settings. The adapter uses 192.168.77.1/24.")
+            report(f"Applied CIVSWITCH LAN settings. The adapter uses {target_ip}/{prefix}.")
         elif action == "restore":
             report("Restored the adapter's previous IPv4 settings.")
         elif action == "cleanup":
@@ -181,9 +190,10 @@ def run_lan(
     # A second failure is reported, so a problem cleanup cannot fix does not loop.
     if action == "restore" and result.returncode == 36 and retry_restore:
         report("Detected conflicting IPv4 addresses. Auto-fixing and retrying restore…")
-        if run_lan("cleanup", adapter_id, log) == "ready":
+        if run_lan("cleanup", adapter_id, log, target_ip=target_ip, prefix=prefix) == "ready":
             log("IPv4 fixed. Retrying restore…")
-            return run_lan("restore", adapter_id, log, retry_restore=False)
+            return run_lan("restore", adapter_id, log, target_ip=target_ip, prefix=prefix,
+                           retry_restore=False)
         return "failed"
 
     pending = PENDING.get((action, result.returncode))

@@ -94,13 +94,13 @@ class MainWindowTests(unittest.TestCase):
             self.hold_firewall.wait(10)
             return True
 
-        def fake_adapter_action(action, adapter_id, log):
+        def fake_adapter_action(action, adapter_id, log, *, profile_ip="192.168.77.1"):
             self.adapter_requests.append(action)
             return True
 
         self.replace(app, "run_preflight", fake_setup_check)
         self.replace(app, "run_firewall", fake_firewall)
-        self.replace(app, "check_ethernet", lambda host: ("pass", ""))
+        self.replace(app, "check_ethernet", lambda host, prefix=24: ("pass", ""))
         self.isolation_results = [("pass", "ok")]
         self.replace(app, "check_isolation",
                      lambda host: self.isolation_results.pop(0) if len(self.isolation_results) > 1
