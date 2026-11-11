@@ -1,16 +1,20 @@
 @echo off
-rem Builds dist\Switch2_Offline_DNS_GUI.exe - a single file that runs without Python installed.
-rem "build_exe.bat onedir" builds dist\Switch2_Offline_DNS_GUI\ instead: a folder with the exe
-rem and its files already unpacked, which starts faster because nothing is extracted at launch.
+rem Builds dist\Switch2_Offline_Toolkit_v<version>.exe - a single file that runs without Python
+rem installed. The version comes from APP_VERSION in switch2_build.py.
+rem "build_exe.bat onedir" builds dist\Switch2_Offline_Toolkit_v<version>\ instead: a folder with
+rem the exe and its files already unpacked, which starts faster because nothing is extracted at launch.
 rem Needs the tools in requirements-build.txt:  python -m pip install -r requirements-build.txt
 rem Also needs PSScriptAnalyzer:  Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser
 setlocal
 cd /d "%~dp0"
+set "NAME="
+for /f "delims=" %%n in ('python -c "from switch2_build import EXE_NAME; print(EXE_NAME)"') do set "NAME=%%n"
+if not defined NAME (echo Could not read the app version from switch2_build.py - not building. & exit /b 1)
 set "MODE=onefile"
-set "EXE=dist\Switch2_Offline_DNS_GUI.exe"
+set "EXE=dist\%NAME%.exe"
 if /i "%~1"=="onedir" (
     set "MODE=onedir"
-    set "EXE=dist\Switch2_Offline_DNS_GUI\Switch2_Offline_DNS_GUI.exe"
+    set "EXE=dist\%NAME%\%NAME%.exe"
 ) else if not "%~1"=="" (
     echo Unknown option "%~1". Use build_exe.bat for one file, or build_exe.bat onedir for a folder.
     exit /b 1
@@ -43,7 +47,7 @@ python switch2_resources.py build\resources.json || (echo A required file is mis
 echo Build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%)
 python -m PyInstaller --noconfirm --clean --%MODE% --windowed ^
     --optimize 2 ^
-    --name Switch2_Offline_DNS_GUI ^
+    --name %NAME% ^
     --icon "%~dp0app_icon.ico" ^
     --add-data "%~dp0app_icon.ico;." ^
     --add-data "%~dp0build\build_id.txt;." ^

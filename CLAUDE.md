@@ -88,9 +88,9 @@ Never let a test change real networking or write to the real app-data folder: GU
 - Keep commits focused; don't batch unrelated fixes
 
 ### Building
-- Build with `build_exe.bat`. It runs the lints and unit tests, writes the resource manifest (`switch2_resources.py`), then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon, README and manifest bundled, then smoke-tests the new exe (`--smoke-test`, checked by `tools/check_smoke.py`). Don't run PyInstaller by hand; a manual run omits those files. Tool versions are pinned in `requirements-build.txt`; CI runs the same `build_exe.bat` in one job. `build_exe.bat onedir` runs the same gates and builds `dist\Switch2_Offline_DNS_GUI\` (one folder, starts about 4x faster because nothing is unpacked at launch); CI and releases stay single-file.
+- Build with `build_exe.bat`. It runs the lints and unit tests, writes the resource manifest (`switch2_resources.py`), then PyInstaller `--onefile --windowed` with every `.ps1` helper, the icon, README and manifest bundled, then smoke-tests the new exe (`--smoke-test`, checked by `tools/check_smoke.py`). Don't run PyInstaller by hand; a manual run omits those files. Tool versions are pinned in `requirements-build.txt`; CI runs the same `build_exe.bat` in one job. `build_exe.bat onedir` runs the same gates and builds `dist\Switch2_Offline_Toolkit_v<version>\` (one folder, starts about 4x faster because nothing is unpacked at launch); CI and releases stay single-file.
 - Measure before optimising: `python tools\benchmark.py all --exe <exe>` (loopback DNS burst on the hidden demo window, payload preparation, window build, the read-only setup check, and exe launch/idle use). It changes nothing on Windows.
-- Output is `dist\Switch2_Offline_DNS_GUI.exe`. Close the running app before rebuilding, or the exe is locked.
+- Output is `dist\Switch2_Offline_Toolkit_v<version>.exe`. The version is set once, as `APP_VERSION` in `switch2_build.py`; the window title and the exe name both read it, so bump it there for a new version. Close the running app before rebuilding, or the exe is locked.
 - Don't commit `.spec`, `build/`, or `dist/`; they're gitignored.
 
 ### No destructive shortcuts
