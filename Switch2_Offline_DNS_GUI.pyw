@@ -562,7 +562,12 @@ class SwitchGui:
             return
         self.inject_cancel = threading.Event()
         attempt = self.inject_attempt = self.start_attempt("payload_send", **context)
-        progress = self.stage_reporter(attempt)
+        report_stage = self.stage_reporter(attempt)
+        reached = []
+
+        def progress(stage):
+            reached.append(stage)
+            report_stage(stage)
         self.inject_status.configure(text=INJECT_STAGES["checking"], fg=AMBER)
         self.log(f"Injector: preparing {identity.file_name} ({identity.sent_size:,} bytes, "
                  f"SHA-256 {identity.sent_sha256}) for {host}:{port}.")
@@ -582,6 +587,11 @@ class SwitchGui:
             except (OSError, RuntimeError, InjectionCancelled, ValueError) as exc:
                 # Nothing has been written to a connection before sending starts.
                 return {"outcome": "not_sent", "error": str(exc)}
+            except Exception as exc:
+                # An unexpected error must not claim "nothing was sent" once sending began.
+                started = bool({"sending", "waiting"} & set(reached))
+                return {"outcome": "transmission_started" if started else "not_sent",
+                        "error": f"Unexpected error: {exc}"}
 
         self.work("inject_send", task)
 
@@ -676,6 +686,7 @@ class SwitchGui:
     def open_library(self):
         if self.library_dialog is None and not self.injector_busy():
             self.library_dialog = PayloadLibraryDialog(self.root, self)
+            self.refresh_buttons()
 
     def open_history(self):
         if self.history_dialog is None:

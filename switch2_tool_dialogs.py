@@ -190,6 +190,7 @@ class PayloadLibraryDialog:
     def dismiss(self):
         self.gui.library_dialog = None
         self.window.destroy()
+        self.gui.refresh_buttons()
 
 
 class HistoryDialog:

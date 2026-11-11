@@ -469,6 +469,33 @@ class MainWindowTests(unittest.TestCase):
         self.wait_until(lambda: "will not be sent again automatically" in self.gui.log_view.get("1.0", "end"))
         self.assertEqual(self.history()[0]["outcome"], "transmission_started")
 
+    def test_an_unexpected_error_after_sending_began_is_not_reported_as_not_sent(self):
+        app = load_gui()
+
+        def broken(*args, progress=None, **kwargs):
+            progress("connecting")
+            progress("sending")
+            raise TypeError("unexpected")
+
+        self.replace(app, "send_js", broken)
+        self.send_and_wait(self.payload_file())
+        self.assertEqual(self.gui.inject_status["text"], "SEND INTERRUPTED")
+
+    def test_library_button_is_usable_again_after_using_an_entry(self):
+        import switch2_payloads
+
+        payload = self.payload_file()
+        switch2_payloads.save_library((switch2_payloads.PayloadEntry(path=str(payload), name="Test"),))
+        self.gui.open_library()
+        self.assertEqual(str(self.gui.inject_library["state"]), "disabled")
+        dialog = self.gui.library_dialog
+        dialog.select(str(payload))
+        dialog.use()
+        self.assertIsNone(self.gui.library_dialog)
+        self.assertEqual(self.gui.inject_payload_path.get(), str(payload))
+        self.assertEqual(str(self.gui.inject_library["state"]), "normal")
+        self.assertEqual(str(self.gui.inject_send["state"]), "normal")
+
     def test_cancel_while_waiting_reports_sent_without_a_reply(self):
         from switch2_injector import TransferInterrupted
 
