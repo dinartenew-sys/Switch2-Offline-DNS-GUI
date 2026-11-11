@@ -315,7 +315,7 @@ you need to abort partway through.
 2. Click Start server, then Run PC self-test. The test verifies the
    Nintendo DNS answer, an unrelated domain being blocked, and the
    local HTTP response including its Nintendo header.
-3. On the Switch 2, run the internet connection test (over a cable or the
+3. On the Switch 2, run the local connection test (over a cable or the
    local Wi-Fi). Once the app has seen a Nintendo DNS request and sent the
    HTTP reply to 192.168.77.2, the Activity log shows "Connection test
    confirmed" with both times, so you can

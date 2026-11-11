@@ -765,7 +765,7 @@ class SwitchGui:
         if self.responders is None:
             return "Next (3 of 5): click Run full sequence (firewall rules, server, PC self-test)."
         if len(self.wired_test_times) < 2:
-            return "Next (4 of 5): run the internet connection test on the Switch 2."
+            return "Next (4 of 5): run the local connection test on the Switch 2."
         return ("Next (5 of 5): optionally send a payload you have reviewed. When finished, stop the server "
                 "and Restore previous settings (it removes the firewall rules too).")
 
