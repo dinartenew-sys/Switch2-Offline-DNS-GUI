@@ -9,29 +9,127 @@ from switch2_lan import any_backup_saved
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
 from switch2_theme_enhanced import (
-    ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, TEXT, get_color, get_theme,
+    ACCENT, ACCENT_HOVER, ACCENT_TEXT, AMBER, BG, BORDER, BUTTON, BUTTON_ACTIVE, BUTTON_DISABLED,
+    BUTTON_HOVER, ENTRY_DISABLED, LOG_BG, MUTED, PANEL, RED, SELECTION, TEXT, TEXT_DISABLED, get_theme,
 )
 
 
 RENEW_TEXT = "Renew Ethernet IPv4"
+FONT = "Segoe UI"
 
 
 def label(parent, text, *, bg=PANEL, fg=TEXT, size=10, weight="normal", **kwargs):
     return tk.Label(
-        parent, text=text, bg=bg, fg=fg, font=("Segoe UI", size, weight),
+        parent, text=text, bg=bg, fg=fg, font=(FONT, size, weight),
         anchor="w", justify="left", **kwargs
     )
 
 
-def button(parent, text, command, *, primary=False):
-    return tk.Button(
-        parent, text=text, command=command, font=("Segoe UI", 10, "bold"),
-        bg=ACCENT if primary else get_color("button"), fg=LOG_BG if primary else TEXT,
-        activebackground="#A2F4E5" if primary else get_color("button_active"),
-        activeforeground=LOG_BG if primary else TEXT, disabledforeground="#77879A",
-        relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
-        highlightcolor=ACCENT, padx=13, pady=7, cursor="hand2"
+def heading(parent, text, *, bg=PANEL):
+    """A section heading: bold, left-aligned, one size for every panel and dialog."""
+    return label(parent, text, bg=bg, size=12, weight="bold")
+
+
+class FlatButton(tk.Button):
+    """A flat button whose colours follow its state.
+
+    Tk keeps a disabled button's background, so without this a disabled button looks
+    almost the same as an enabled one. Colours are repainted whenever the state
+    changes, and on hover, so call sites only ever set state.
+    """
+
+    def __init__(self, parent, text, command, *, primary=False, small=False):
+        self.primary = primary
+        self.hovered = False
+        super().__init__(
+            parent, text=text, command=command, font=(FONT, 9 if small else 10, "bold"),
+            relief="flat", bd=0, highlightthickness=0, padx=10 if small else 14,
+            pady=3 if small else 7, disabledforeground=TEXT_DISABLED,
+        )
+        self.bind("<Enter>", lambda event: self.set_hover(True), add="+")
+        self.bind("<Leave>", lambda event: self.set_hover(False), add="+")
+        self.paint()
+
+    def set_hover(self, hovered):
+        self.hovered = hovered
+        self.paint()
+
+    def paint(self):
+        if str(self.cget("state")) == "disabled":
+            colours = dict(bg=BUTTON_DISABLED, fg=TEXT_DISABLED, activebackground=BUTTON_DISABLED,
+                           activeforeground=TEXT_DISABLED, cursor="arrow")
+        elif self.primary:
+            colours = dict(bg=ACCENT_HOVER if self.hovered else ACCENT, fg=ACCENT_TEXT,
+                           activebackground=ACCENT_HOVER, activeforeground=ACCENT_TEXT, cursor="hand2")
+        else:
+            colours = dict(bg=BUTTON_HOVER if self.hovered else BUTTON, fg=TEXT,
+                           activebackground=BUTTON_ACTIVE, activeforeground=TEXT, cursor="hand2")
+        super().configure(**colours)
+
+    def configure(self, cnf=None, **kwargs):
+        result = super().configure(cnf, **kwargs)
+        if "state" in kwargs or (isinstance(cnf, dict) and "state" in cnf):
+            self.paint()
+        return result
+
+    config = configure
+
+
+def button(parent, text, command, *, primary=False, small=False):
+    return FlatButton(parent, text, command, primary=primary, small=small)
+
+
+def entry(parent, variable, *, width=None, mono=False, state="normal", bg=LOG_BG):
+    """A dark, flat text box with an accent outline while it has focus."""
+    options = dict(width=width) if width is not None else {}
+    return tk.Entry(
+        parent, textvariable=variable, font=("Consolas", 10) if mono else (FONT, 10),
+        bg=bg, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+        highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+        disabledbackground=ENTRY_DISABLED, disabledforeground=TEXT_DISABLED,
+        readonlybackground=bg, selectbackground=SELECTION, selectforeground=TEXT,
+        state=state, **options
     )
+
+
+def checkbox(parent, text, variable, *, bg=BG, wraplength=470):
+    return tk.Checkbutton(
+        parent, text=text, variable=variable, bg=bg, fg=TEXT, selectcolor=LOG_BG,
+        activebackground=bg, activeforeground=TEXT, anchor="w", justify="left",
+        wraplength=wraplength, highlightthickness=0, font=(FONT, 10),
+    )
+
+
+def divider(parent, *, bg=BORDER):
+    return tk.Frame(parent, height=1, bg=bg)
+
+
+def apply_styles(root):
+    """Dark ttk styles for the adapter drop-down and the scrollbars (the native ones are white)."""
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.configure(
+        "TCombobox", fieldbackground=LOG_BG, background=BUTTON, foreground=TEXT, arrowcolor=TEXT,
+        bordercolor=BORDER, lightcolor=LOG_BG, darkcolor=LOG_BG, padding=5,
+        selectbackground=LOG_BG, selectforeground=TEXT,
+    )
+    style.map(
+        "TCombobox",
+        fieldbackground=[("readonly", LOG_BG), ("disabled", ENTRY_DISABLED)],
+        foreground=[("disabled", TEXT_DISABLED)],
+        background=[("active", BUTTON_HOVER), ("disabled", BUTTON_DISABLED)],
+        bordercolor=[("focus", ACCENT)],
+    )
+    root.option_add("*TCombobox*Listbox.background", LOG_BG)
+    root.option_add("*TCombobox*Listbox.foreground", TEXT)
+    root.option_add("*TCombobox*Listbox.selectBackground", SELECTION)
+    root.option_add("*TCombobox*Listbox.selectForeground", TEXT)
+    root.option_add("*TCombobox*Listbox.font", (FONT, 10))
+    style.configure(
+        "Vertical.TScrollbar", background=BUTTON, troughcolor=LOG_BG, bordercolor=LOG_BG,
+        arrowcolor=MUTED, lightcolor=BUTTON, darkcolor=BUTTON, gripcount=0,
+    )
+    style.map("Vertical.TScrollbar", background=[("active", BUTTON_HOVER)])
 
 
 def open_dialog(root, title, on_close):
@@ -43,9 +141,9 @@ def open_dialog(root, title, on_close):
     window.resizable(False, False)
     window.protocol("WM_DELETE_WINDOW", on_close)
     window.bind("<Escape>", lambda event: on_close())
-    panel = tk.Frame(window, bg=BG, padx=20, pady=16)
+    panel = tk.Frame(window, bg=BG, padx=22, pady=18)
     panel.pack(fill="both", expand=True)
-    label(panel, title, bg=BG, size=19, weight="bold").pack(anchor="w")
+    label(panel, title, bg=BG, size=16, weight="bold").pack(anchor="w")
     return window, panel
 
 
@@ -75,10 +173,10 @@ class LanSettingsDialog:
             "Applying the profile can disconnect the selected adapter from its current network.",
             bg=BG, fg=MUTED, wraplength=510
         ).pack(anchor="w", pady=(4, 13))
-        label(panel, "PC Ethernet adapter", bg=BG, weight="bold").pack(anchor="w")
+        label(panel, "PC Ethernet adapter", bg=BG, size=11, weight="bold").pack(anchor="w")
         adapter_row = tk.Frame(panel, bg=BG)
-        adapter_row.pack(fill="x", pady=(4, 4))
-        self.choice = ttk.Combobox(adapter_row, state="disabled", width=48)
+        adapter_row.pack(fill="x", pady=(5, 4))
+        self.choice = ttk.Combobox(adapter_row, state="disabled", width=48, font=("Segoe UI", 10))
         self.choice.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.choice.bind("<<ComboboxSelected>>", lambda event: self.update_controls())
         self.refresh = button(adapter_row, "Refresh", refresh)
@@ -86,8 +184,10 @@ class LanSettingsDialog:
         self.adapter_status = label(panel, "Reading Windows adapters…", bg=BG, fg=MUTED, size=9,
                                     wraplength=510)
         self.adapter_status.pack(anchor="w")
+        label(panel, "Profile applied", bg=BG, size=11, weight="bold").pack(anchor="w", pady=(14, 2))
         label(panel, profile_text or "192.168.77.1 / 255.255.255.0    •    No IPv4 gateway or DNS servers",
-              bg=BG, fg=ACCENT, size=9).pack(anchor="w", pady=(8, 4))
+              bg=BG, fg=ACCENT, size=9).pack(anchor="w", pady=(0, 10))
+        divider(panel).pack(fill="x", pady=(0, 10))
         feedback_row = tk.Frame(panel, bg=BG)
         feedback_row.pack(fill="x", pady=(0, 8))
         feedback_row.columnconfigure(0, weight=1)
@@ -125,7 +225,7 @@ class LanSettingsDialog:
                      and not refused)
         can_restore = not self.busy and adapter is not None and adapter.has_backup is not False
         self.apply.configure(
-            state="normal" if can_apply else "disabled", bg=ACCENT if can_apply else "#26364A"
+            state="normal" if can_apply else "disabled"
         )
         self.restore.configure(state="normal" if can_restore else "disabled")
         if adapter is not None:
@@ -211,109 +311,93 @@ class AdvancedSettingsDialog:
         self.gui = gui
         self.window, panel = open_dialog(root, "Advanced settings", self.dismiss)
 
-        label(
-            panel, "These only change this app's own local listeners. The Windows Firewall rules "
-            "added by Add firewall rules stay fixed to UDP 53 and TCP 80 - if you change the ports "
-            "below without also managing your own firewall rule, the console's requests may be blocked.",
-            bg=BG, fg=AMBER, size=9, wraplength=470
-        ).pack(anchor="w", pady=(4, 12))
+        def section(title, top=9):
+            label(panel, title, bg=BG, size=11, weight="bold").pack(anchor="w", pady=(top, 4))
 
+        def field(parent, column, title, variable, width, state="normal", last=False):
+            label(parent, title, bg=BG, fg=MUTED, size=9).grid(row=0, column=column, sticky="w")
+            entry(parent, variable, width=width, mono=True, state=state).grid(
+                row=1, column=column, sticky="w", padx=(0, 0 if last else 12), pady=(3, 0), ipady=4
+            )
+
+        section("Listeners", top=8)
         can_edit = gui.responders is None
         ports_row = tk.Frame(panel, bg=BG)
-        ports_row.pack(fill="x", pady=(0, 2))
-        label(ports_row, "DNS port (UDP)", bg=BG, weight="bold").grid(row=0, column=0, sticky="w", padx=(0, 10))
-        label(ports_row, "HTTP port (TCP)", bg=BG, weight="bold").grid(row=0, column=1, sticky="w")
+        ports_row.pack(fill="x")
         self.dns_var = tk.StringVar(value=str(gui.dns_port))
         self.http_var = tk.StringVar(value=str(gui.http_port))
         entry_state = "normal" if can_edit else "disabled"
-        tk.Entry(ports_row, textvariable=self.dns_var, width=10, state=entry_state).grid(
-            row=1, column=0, sticky="w", padx=(0, 10), pady=(2, 0)
-        )
-        tk.Entry(ports_row, textvariable=self.http_var, width=10, state=entry_state).grid(
-            row=1, column=1, sticky="w", pady=(2, 0)
-        )
-        if not can_edit:
-            label(panel, "Stop the server to change ports.", bg=BG, fg=MUTED, size=9).pack(
-                anchor="w", pady=(4, 0)
-            )
+        field(ports_row, 0, "DNS port (UDP)", self.dns_var, 10, entry_state)
+        field(ports_row, 1, "HTTP port (TCP)", self.http_var, 10, entry_state, last=True)
+        label(
+            panel, "⚠  The firewall rules stay fixed to UDP 53 and TCP 80, so other ports can block "
+            "the console unless you manage your own rule."
+            + ("" if can_edit else " Stop the server to change ports."),
+            bg=BG, fg=AMBER, size=9, wraplength=560
+        ).pack(anchor="w", pady=(6, 0))
 
+        section("Responder")
         self.switch1_var = tk.BooleanVar(value=gui.recognize_switch1)
-        tk.Checkbutton(
-            panel, text="Also recognize the original Nintendo Switch test hostname (ctest.cdn.nintendo.net)",
-            variable=self.switch1_var, bg=BG, fg=TEXT, selectcolor=LOG_BG, activebackground=BG,
-            activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
-        ).pack(anchor="w", pady=(12, 2))
-
+        checkbox(panel, "Also answer the original Nintendo Switch test hostname (ctest.cdn.nintendo.net)",
+                 self.switch1_var, wraplength=560).pack(anchor="w", fill="x", pady=(0, 2))
         self.diagnostics_var = tk.BooleanVar(value=gui.diagnostic_enabled)
         diag_ports_text = ", ".join(f"{label_text} {port}" for _transport, port, label_text in DIAGNOSTIC_PORTS)
-        tk.Checkbutton(
-            panel, text=f"Watch extra ports ({diag_ports_text}) that never answer, just to confirm "
-                        "nothing besides DNS/HTTP leaves this PC",
-            variable=self.diagnostics_var, bg=BG, fg=TEXT, selectcolor=LOG_BG, activebackground=BG,
-            activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
-        ).pack(anchor="w", pady=(0, 4))
+        checkbox(panel, f"Watch extra ports ({diag_ports_text}) that never answer, to confirm nothing "
+                        "besides DNS and HTTP leaves this PC",
+                 self.diagnostics_var, wraplength=560).pack(anchor="w", fill="x")
 
+        section("Network mode")
         self.dual_var = tk.BooleanVar(value=gui.dual_network)
-        tk.Checkbutton(
-            panel, text="Dual-network mode: this PC keeps its internet on another adapter and the "
+        checkbox(panel, "Dual-network mode: the PC keeps its internet on another adapter while the "
                         "Switch 2 joins an offline access point on the adapter you apply the profile to. "
-                        "The app refuses to change the internet adapter, expects the internet route to "
-                        "stay there, and stops the server if forwarding or sharing ever links the two.",
-            variable=self.dual_var, bg=BG, fg=TEXT, selectcolor=LOG_BG, activebackground=BG,
-            activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
-        ).pack(anchor="w", pady=(0, 4))
+                        "The app never changes the internet adapter, and stops the server if forwarding "
+                        "or sharing ever links the two networks.",
+                 self.dual_var, wraplength=560).pack(anchor="w", fill="x")
 
         # Custom LAN profile. The PC uses the first address; the Switch's is entered
         # on the console. Changes apply on restart, so editing them never rewrites
         # a live adapter here.
-        label(panel, "CIVSWITCH LAN profile (applies on restart)", bg=BG, weight="bold").pack(
-            anchor="w", pady=(12, 2)
-        )
+        section("CIVSWITCH LAN profile (applies on restart)")
         profile_row = tk.Frame(panel, bg=BG)
-        profile_row.pack(fill="x", pady=(0, 2))
-        for column, heading in enumerate(("PC IP", "Switch IP", f"Prefix (/{MIN_PREFIX}-/{MAX_PREFIX})")):
-            label(profile_row, heading, bg=BG, size=9).grid(row=0, column=column, sticky="w", padx=(0, 10))
+        profile_row.pack(fill="x")
         # Show the saved profile, which may be waiting for a restart, not only the one in use.
         self.saved_profile = load_profile()
         self.running_profile = LanProfile(gui.host, gui.switch_ip, gui.prefix)
         self.pc_ip_var = tk.StringVar(value=self.saved_profile.pc_ip)
         self.switch_ip_var = tk.StringVar(value=self.saved_profile.switch_ip)
         self.prefix_var = tk.StringVar(value=str(self.saved_profile.prefix))
-        tk.Entry(profile_row, textvariable=self.pc_ip_var, width=16).grid(
-            row=1, column=0, sticky="w", padx=(0, 10), pady=(2, 0)
-        )
-        tk.Entry(profile_row, textvariable=self.switch_ip_var, width=16).grid(
-            row=1, column=1, sticky="w", padx=(0, 10), pady=(2, 0)
-        )
-        tk.Entry(profile_row, textvariable=self.prefix_var, width=6).grid(
-            row=1, column=2, sticky="w", pady=(2, 0)
-        )
+        field(profile_row, 0, "PC IP", self.pc_ip_var, 16)
+        field(profile_row, 1, "Switch IP", self.switch_ip_var, 16)
+        field(profile_row, 2, f"Prefix (/{MIN_PREFIX}-/{MAX_PREFIX})", self.prefix_var, 6, last=True)
         label(
-            panel, "Both addresses must be private and in the same subnet. Default is "
-            "192.168.77.1 / 192.168.77.2 / 24. To change them, first restore the adapter's previous "
-            "settings and remove the firewall rules; after restarting, apply the profile and add the "
-            "rules again, and give the console the new addresses.",
-            bg=BG, fg=MUTED, size=9, wraplength=470
-        ).pack(anchor="w", pady=(2, 0))
+            panel, "Both private and in the same subnet (default 192.168.77.1 / 192.168.77.2 / 24). "
+            "To change them, restore the adapter's previous settings and remove the firewall rules "
+            "first; after restarting, apply the profile, add the rules, and give the console the "
+            "new addresses.",
+            bg=BG, fg=MUTED, size=9, wraplength=560
+        ).pack(anchor="w", pady=(6, 0))
         if self.saved_profile != self.running_profile:
             label(
-                panel, f"Saved profile {self.describe(self.saved_profile)} is waiting for a restart; "
+                panel, f"⚠  Saved profile {self.describe(self.saved_profile)} is waiting for a restart; "
                 f"this session still uses {self.describe(self.running_profile)}.",
-                bg=BG, fg=AMBER, size=9, wraplength=470
-            ).pack(anchor="w", pady=(2, 0))
+                bg=BG, fg=AMBER, size=9, wraplength=560
+            ).pack(anchor="w", pady=(4, 0))
 
-        # Theme toggle
         theme = get_theme()
         theme_row = tk.Frame(panel, bg=BG)
         theme_row.pack(fill="x", pady=(12, 0))
-        label(theme_row, "Appearance", bg=BG, weight="bold").pack(side="left")
+        label(theme_row, "Appearance", bg=BG, size=11, weight="bold").pack(side="left", padx=(0, 12))
         theme_mode_text = f"Dark mode ({'ON' if theme.mode == 'dark' else 'OFF'})"
-        self.theme_button = button(theme_row, theme_mode_text, self.toggle_theme)
-        self.theme_button.pack(side="left", padx=(10, 0))
+        self.theme_button = button(theme_row, theme_mode_text, self.toggle_theme, small=True)
+        self.theme_button.pack(side="left")
+        label(theme_row, "Takes effect after a restart.", bg=BG, fg=MUTED, size=9).pack(
+            side="left", padx=(10, 0)
+        )
 
-        self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=470)
-        self.feedback.pack(anchor="w", pady=(6, 8))
+        self.feedback = label(panel, "", bg=BG, fg=RED, size=9, wraplength=560)
+        self.feedback.pack(anchor="w", pady=(6, 4))
 
+        divider(panel).pack(fill="x", pady=(0, 12))
         actions = tk.Frame(panel, bg=BG)
         actions.pack(fill="x")
         button(actions, "Apply", self.apply, primary=True).pack(side="left", padx=(0, 7))
