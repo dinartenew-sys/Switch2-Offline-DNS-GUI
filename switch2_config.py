@@ -1,0 +1,102 @@
+"""The custom LAN profile: the PC IP, the Switch 2 IP and the subnet prefix.
+
+The app sets only the PC adapter's IPv4. The Switch 2's address is entered on the
+console; the app just needs to know it, to scope the firewall, probe the console
+and accept its traffic. The profile is stored in the same ~/.switch2_prefs.json
+file the theme uses; reads fall back to the default when it is missing or invalid.
+"""
+
+import ipaddress
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+PREFS_FILE = Path.home() / ".switch2_prefs.json"
+
+DEFAULT_PC_IP = "192.168.77.1"
+DEFAULT_SWITCH_IP = "192.168.77.2"
+DEFAULT_PREFIX = 24
+
+# A direct PC-to-Switch link never needs a prefix outside this range; /30 is the
+# smallest subnet that still fits two hosts plus a network and broadcast address.
+MIN_PREFIX = 16
+MAX_PREFIX = 30
+
+
+@dataclass(frozen=True)
+class LanProfile:
+    pc_ip: str
+    switch_ip: str
+    prefix: int
+
+    @property
+    def mask(self) -> str:
+        return str(ipaddress.IPv4Network(f"0.0.0.0/{self.prefix}").netmask)
+
+
+DEFAULT_PROFILE = LanProfile(DEFAULT_PC_IP, DEFAULT_SWITCH_IP, DEFAULT_PREFIX)
+
+
+def _usable_private(value):
+    """Parse a private, assignable IPv4 host address or raise ValueError."""
+    try:
+        address = ipaddress.IPv4Address(str(value).strip())
+    except (ipaddress.AddressValueError, ValueError):
+        raise ValueError("Enter valid IPv4 addresses for the PC and the Switch.")
+    if (address.is_loopback or address.is_link_local or address.is_multicast
+            or address.is_reserved or address.is_unspecified or not address.is_private):
+        raise ValueError("Use private IPv4 addresses, for example 192.168.x.x or 10.x.x.x.")
+    return address
+
+
+def validate_profile(pc_ip, switch_ip, prefix) -> LanProfile:
+    """Return a LanProfile, or raise ValueError with a message fit for the dialog."""
+    try:
+        prefix = int(str(prefix).strip())
+    except (TypeError, ValueError):
+        raise ValueError("The subnet prefix length must be a whole number.")
+    if not MIN_PREFIX <= prefix <= MAX_PREFIX:
+        raise ValueError(f"The subnet prefix length must be between /{MIN_PREFIX} and /{MAX_PREFIX}.")
+    pc = _usable_private(pc_ip)
+    switch = _usable_private(switch_ip)
+    if pc == switch:
+        raise ValueError("The PC and Switch addresses must be different.")
+    network = ipaddress.ip_network(f"{pc}/{prefix}", strict=False)
+    if switch not in network:
+        raise ValueError(f"The Switch IP must be in the PC's subnet ({network}).")
+    for role, address in (("PC", pc), ("Switch", switch)):
+        if address == network.network_address:
+            raise ValueError(f"The {role} IP cannot be the network address ({network.network_address}).")
+        if address == network.broadcast_address:
+            raise ValueError(f"The {role} IP cannot be the broadcast address ({network.broadcast_address}).")
+    return LanProfile(str(pc), str(switch), prefix)
+
+
+def load_profile() -> LanProfile:
+    """Return the saved profile, or the default when the file is missing or invalid."""
+    try:
+        data = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+        saved = data["lan_profile"]
+        return validate_profile(saved["pc_ip"], saved["switch_ip"], saved["prefix"])
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return DEFAULT_PROFILE
+
+
+def save_profile(profile: LanProfile) -> bool:
+    """Persist the profile, keeping any other preference keys (such as the theme)."""
+    data = {}
+    try:
+        if PREFS_FILE.exists():
+            loaded = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    data["lan_profile"] = {
+        "pc_ip": profile.pc_ip, "switch_ip": profile.switch_ip, "prefix": profile.prefix,
+    }
+    try:
+        PREFS_FILE.write_text(json.dumps(data), encoding="utf-8")
+        return True
+    except OSError:
+        return False

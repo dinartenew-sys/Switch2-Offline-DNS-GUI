@@ -7,9 +7,11 @@ Run from the app folder:  python -m unittest discover -s tests
 import functools
 import importlib.machinery
 import importlib.util
+import json
 import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -89,18 +91,29 @@ class MainWindowTests(unittest.TestCase):
 
         self.firewall_calls = []
 
-        def fake_firewall(action, log, interface_alias=None):
+        def fake_firewall(action, log, interface_alias=None, local_ip=None, remote_ip=None):
             self.firewall_calls.append((action, interface_alias))
+            self.firewall_scopes.append((local_ip, remote_ip))
             self.hold_firewall.wait(10)
             return True
 
-        def fake_adapter_action(action, adapter_id, log):
+        self.firewall_scopes = []
+        # Never read or write the real ~/.switch2_prefs.json from a test.
+        import switch2_config
+        prefs_folder = tempfile.TemporaryDirectory()
+        self.addCleanup(prefs_folder.cleanup)
+        self.prefs_file = Path(prefs_folder.name, "prefs.json")
+        self.replace(switch2_config, "PREFS_FILE", self.prefs_file)
+        self.profile_applied = False
+        self.replace(switch2_dialogs, "any_backup_saved", lambda: self.profile_applied)
+
+        def fake_adapter_action(action, adapter_id, log, *, profile_ip="192.168.77.1"):
             self.adapter_requests.append(action)
             return True
 
         self.replace(app, "run_preflight", fake_setup_check)
         self.replace(app, "run_firewall", fake_firewall)
-        self.replace(app, "check_ethernet", lambda host: ("pass", ""))
+        self.replace(app, "check_ethernet", lambda host, prefix=24: ("pass", ""))
         self.isolation_results = [("pass", "ok")]
         self.replace(app, "check_isolation",
                      lambda host: self.isolation_results.pop(0) if len(self.isolation_results) > 1
@@ -320,6 +333,79 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.tagged_lines("link_up"), [reachable + "\n"])
         self.assertEqual(self.tagged_lines("link_down"), [lost + "\n"])
         self.assertEqual(set(self.probes), {"127.0.0.1"})
+
+    def open_advanced(self):
+        self.gui.open_advanced_settings()
+        return self.gui.advanced_dialog
+
+    @staticmethod
+    def set_profile_fields(dialog, pc_ip, switch_ip, prefix):
+        dialog.pc_ip_var.set(pc_ip)
+        dialog.switch_ip_var.set(switch_ip)
+        dialog.prefix_var.set(str(prefix))
+
+    def test_firewall_rules_are_scoped_to_the_profile_in_use(self):
+        self.gui.firewall("add")
+        self.wait_until_idle()
+        self.assertEqual(self.firewall_scopes, [(self.gui.host, self.gui.switch_ip)])
+
+    def test_saving_a_new_lan_profile_waits_for_a_restart(self):
+        dialog = self.open_advanced()
+        self.set_profile_fields(dialog, "10.0.0.1", "10.0.0.2", 24)
+        dialog.apply()
+        self.assertIsNone(self.gui.advanced_dialog)
+        saved = json.loads(self.prefs_file.read_text(encoding="utf-8"))["lan_profile"]
+        self.assertEqual(saved, {"pc_ip": "10.0.0.1", "switch_ip": "10.0.0.2", "prefix": 24})
+        self.assertEqual(self.gui.host, "127.0.0.1")
+        self.wait_until(lambda: "Restart the app to use it" in self.gui.log_view.get("1.0", "end"))
+
+    def test_reopening_advanced_settings_shows_the_saved_profile(self):
+        dialog = self.open_advanced()
+        self.set_profile_fields(dialog, "10.0.0.1", "10.0.0.2", 24)
+        dialog.apply()
+        dialog = self.open_advanced()
+        self.assertEqual((dialog.pc_ip_var.get(), dialog.switch_ip_var.get(), dialog.prefix_var.get()),
+                         ("10.0.0.1", "10.0.0.2", "24"))
+        dialog.dismiss()
+
+    def test_profile_change_is_refused_while_the_profile_is_applied(self):
+        self.profile_applied = True
+        dialog = self.open_advanced()
+        self.set_profile_fields(dialog, "10.0.0.1", "10.0.0.2", 24)
+        dialog.apply()
+        self.assertIn("Restore the adapter's previous settings", dialog.feedback["text"])
+        self.assertFalse(self.prefs_file.exists())
+        self.assertIs(self.gui.advanced_dialog, dialog)
+        dialog.dismiss()
+
+    def test_profile_change_is_refused_when_windows_cannot_confirm_it_is_restored(self):
+        self.profile_applied = None
+        dialog = self.open_advanced()
+        self.set_profile_fields(dialog, "10.0.0.1", "10.0.0.2", 24)
+        dialog.apply()
+        self.assertIn("could not confirm", dialog.feedback["text"])
+        self.assertFalse(self.prefs_file.exists())
+        dialog.dismiss()
+
+    def test_profile_change_is_refused_while_firewall_rules_are_installed(self):
+        self.gui.firewall_rules_active = True
+        dialog = self.open_advanced()
+        self.set_profile_fields(dialog, "10.0.0.1", "10.0.0.2", 24)
+        dialog.apply()
+        self.assertIn("Remove the firewall rules first", dialog.feedback["text"])
+        self.assertFalse(self.prefs_file.exists())
+        dialog.dismiss()
+
+    def test_a_refused_apply_changes_no_other_setting(self):
+        dialog = self.open_advanced()
+        ports = (self.gui.dns_port, self.gui.http_port)
+        dialog.dns_var.set("5353")
+        self.set_profile_fields(dialog, "192.168.77.1", "192.168.78.2", 24)
+        dialog.apply()
+        self.assertIn("subnet", dialog.feedback["text"])
+        self.assertEqual((self.gui.dns_port, self.gui.http_port), ports)
+        self.assertFalse(self.prefs_file.exists())
+        dialog.dismiss()
 
 
 if __name__ == "__main__":

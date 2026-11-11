@@ -7,6 +7,9 @@ param(
     [string]$Action,
     [Parameter(Mandatory)]
     [Guid]$AdapterId,
+    # The profile address this helper must never disable an adapter for; the
+    # default keeps older command lines and the historical profile working.
+    [string]$ProfileIp = '192.168.77.1',
     [switch]$Elevated
 )
 
@@ -31,7 +34,7 @@ function Test-HoldsProfileAddress([string]$TargetId) {
     foreach ($iface in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
         if ($iface.Id -ne $TargetId) { continue }
         foreach ($addr in $iface.GetIPProperties().UnicastAddresses) {
-            if ($addr.Address.ToString() -eq '192.168.77.1') { return $true }
+            if ($addr.Address.ToString() -eq $ProfileIp) { return $true }
         }
     }
     return $false
@@ -52,7 +55,7 @@ try {
     if (-not $locked) { exit 64 }
 
     if (Test-HoldsProfileAddress $id) {
-        Write-Detail 'Refused: the selected adapter currently holds the 192.168.77.1 Switch 2 profile address.'
+        Write-Detail "Refused: the selected adapter currently holds the $ProfileIp Switch 2 profile address."
         exit 65
     }
 

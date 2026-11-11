@@ -143,7 +143,7 @@ def _read_json(script, *, single=False, timeout=6):
     return result
 
 
-def _ethernet(adapters, host):
+def _ethernet(adapters, host, prefix=24):
     matching = [
         (adapter, address)
         for adapter in adapters
@@ -161,29 +161,30 @@ def _ethernet(adapters, host):
             return "fail", f"{host} is saved on multiple adapters. Use it on the wired adapter only."
         available = [adapter["name"] for adapter in adapters if "ethernet" in adapter["type"].lower()]
         if len(available) == 1:
-            return "fail", f"Assign {host}/24 to {available[0]}."
+            return "fail", f"Assign {host}/{prefix} to {available[0]}."
         hint = f" Available: {', '.join(available[:3])}." if available else ""
-        return "fail", f"Assign {host}/24 to the wired adapter.{hint}"
+        return "fail", f"Assign {host}/{prefix} to the wired adapter.{hint}"
     if len(matching) > 1:
         return "fail", f"{host} is assigned to multiple adapters. Use it on the wired adapter only."
     adapter, address = matching[0]
     name = adapter["name"]
     if "ethernet" not in adapter["type"].lower():
         return "fail", f"{host} is on {name} ({adapter['type']}). Use the wired Ethernet adapter."
-    if address["prefix"] != 24:
-        return "fail", f"{name} has {host}/{address['prefix']}. Use subnet mask 255.255.255.0."
+    if address["prefix"] != prefix:
+        mask = ipaddress.IPv4Network(f"0.0.0.0/{prefix}").netmask
+        return "fail", f"{name} has {host}/{address['prefix']}. Use subnet mask {mask} (/{prefix})."
     if adapter["status"] != "Up":
-        return "fail", f"{name} has {host}/24 but is {adapter['status'].lower()}. Check the cable and that the dock or router is on."
+        return "fail", f"{name} has {host}/{prefix} but is {adapter['status'].lower()}. Check the cable and that the dock or router is on."
     state = address.get("state")
     if state == "Tentative":
-        return "warn", f"Windows is checking {host}/24 on {name}. Refresh in a few seconds."
+        return "warn", f"Windows is checking {host}/{prefix} on {name}. Refresh in a few seconds."
     if state == "Duplicate":
         return "fail", f"Windows detected an address conflict for {host} on {name}."
     if state in ("Invalid", "Deprecated"):
         return "fail", f"Windows reports {host} on {name} as {state.lower()}."
     if state != "Preferred":
-        return "unknown", f"Windows did not confirm that {host}/24 is usable on {name}."
-    return "pass", f"{name} is up with {host}/24."
+        return "unknown", f"Windows did not confirm that {host}/{prefix} is usable on {name}."
+    return "pass", f"{name} is up with {host}/{prefix}."
 
 
 def _read_route_interfaces(system32, family):
@@ -451,18 +452,19 @@ def read_lan_ipv4(adapter_id: str | None = None, profile_ip: str = "192.168.77.1
         raise RuntimeError("Windows could not read current wired IPv4 settings.") from error
 
 
-def check_ethernet(host):
+def check_ethernet(host, prefix=24):
     """Read the Windows address state immediately before binding the server."""
     if os.name != "nt":
         return "unknown", "Ethernet status is available on Windows."
     try:
-        return _ethernet(_read_json(ADAPTERS_SCRIPT), host)
+        return _ethernet(_read_json(ADAPTERS_SCRIPT), host, prefix)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return "unknown", "Unable to read Windows adapter details."
 
 
 def run_preflight(
     host: str, switch_ip: str, *, adapter_id: str | None = None,
+    prefix: int = 24,
     on_ipv4: Callable[[LanIPv4Status | None], None] | None = None,
     on_firewall: Callable[[frozenset], None] | None = None,
     dual_network: bool = False,
@@ -510,7 +512,7 @@ def run_preflight(
     isolation_worker.start()
     try:
         adapters = _read_json(ADAPTERS_SCRIPT)
-        ethernet = _ethernet(adapters, host)
+        ethernet = _ethernet(adapters, host, prefix)
         # Validate the two data fields used when looking up route interfaces.
         for adapter in adapters:
             adapter["name"], adapter["ipv6_index"]

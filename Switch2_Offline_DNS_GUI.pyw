@@ -30,6 +30,7 @@ from switch2_dialogs import (
     ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, RENEW_TEXT, TEXT,
     AdvancedSettingsDialog, LanSettingsDialog, OtherAdaptersDialog, button, label,
 )
+from switch2_config import DEFAULT_PC_IP, DEFAULT_PREFIX, DEFAULT_SWITCH_IP, LanProfile, load_profile
 from switch2_firewall import run_firewall
 from switch2_lan import list_lan_adapters, run_lan
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS, Responders
@@ -43,8 +44,6 @@ from switch2_injector import (
 )
 
 
-PC_IP = "192.168.77.1"
-SWITCH_IP = "192.168.77.2"
 DNS_PORT = 53
 HTTP_PORT = 80
 ROUTER_CHECK_INTERVAL = 4
@@ -81,10 +80,12 @@ DNS_QTYPE_NAMES = {
 
 
 class SwitchGui:
-    def __init__(self, root, host=PC_IP, dns_port=DNS_PORT, http_port=HTTP_PORT, switch_ip=SWITCH_IP):
+    def __init__(self, root, host=DEFAULT_PC_IP, dns_port=DNS_PORT, http_port=HTTP_PORT,
+                 switch_ip=DEFAULT_SWITCH_IP, prefix=DEFAULT_PREFIX):
         self.root = root
         self.host = host
         self.switch_ip = switch_ip
+        self.prefix = prefix
         self.dns_port = dns_port
         self.http_port = http_port
         self.events = queue.Queue()
@@ -341,13 +342,14 @@ class SwitchGui:
     def verify_injector_isolation(self, target):
         """Fail closed if Windows cannot confirm the isolated wired profile."""
         try:
-            subnet = ipaddress.IPv4Network(f"{self.host}/24", strict=False)
+            subnet = ipaddress.IPv4Network(f"{self.host}/{self.prefix}", strict=False)
             if ipaddress.IPv4Address(target) not in subnet:
                 raise ValueError(f"Switch IP must be on the PC's wired subnet ({subnet}).")
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
         checks = run_preflight(
             self.host, target, adapter_id=self.lan_adapter_id,
+            prefix=self.prefix,
             dual_network=self.dual_network,
             firewall_interface=self.offline_adapter_name() if self.dual_network else None,
         )
@@ -833,7 +835,8 @@ class SwitchGui:
         read_at = monotonic()
         firewall_interface = self.offline_adapter_name() if self.dual_network else None
         self.work("preflight", lambda: run_preflight(
-            self.host, self.switch_ip, adapter_id=adapter_id, dual_network=self.dual_network,
+            self.host, self.switch_ip, adapter_id=adapter_id, prefix=self.prefix,
+            dual_network=self.dual_network,
             firewall_interface=firewall_interface,
             on_ipv4=lambda state: self.events.put(("ipv4", (generation, read_at, state))),
             on_firewall=lambda present: self.events.put(("firewall_state", present)),
@@ -960,8 +963,10 @@ class SwitchGui:
             detail.configure(text=message)
 
     def open_lan_settings(self):
+        profile_mask = LanProfile(self.host, self.switch_ip, self.prefix).mask
         self.lan_dialog = LanSettingsDialog(
-            self.root, self.refresh_lan_adapters, self.change_lan, self.dismiss_lan_settings, self.renew_ipv4
+            self.root, self.refresh_lan_adapters, self.change_lan, self.dismiss_lan_settings, self.renew_ipv4,
+            profile_text=f"{self.host} / {profile_mask}    •    No IPv4 gateway or DNS servers",
         )
         self.lan_dialog.choice.bind("<<ComboboxSelected>>", lambda event: self.refresh_renew_buttons(), add="+")
         if self.router_watch is not None and not self.router_watch.is_set():
@@ -1008,7 +1013,7 @@ class SwitchGui:
                 self.log(message)
 
             self.log(f"Requesting {action} for the Ethernet adapter {adapter.name}.")
-            status = run_lan(action, adapter.id, report)
+            status = run_lan(action, adapter.id, report, target_ip=self.host, prefix=self.prefix)
             if action != "restore" or status != "ready":
                 self.report_lan_ipv4(generation, adapter.id)
             if status == "ready":
@@ -1098,7 +1103,7 @@ class SwitchGui:
         diagnostic_ports = DIAGNOSTIC_PORTS if self.diagnostic_enabled else ()
 
         def start_responders():
-            ethernet, detail = check_ethernet(self.host)
+            ethernet, detail = check_ethernet(self.host, self.prefix)
             if ethernet != "pass":
                 self.log(f"Ethernet is not ready. {detail}")
                 return False
@@ -1197,7 +1202,8 @@ class SwitchGui:
                 return
         self.firewall_action = action
         self.firewall_status.configure(text="Waiting for Windows…", fg=AMBER)
-        self.work("firewall", lambda: run_firewall(action, self.log, interface_alias=interface_alias))
+        self.work("firewall", lambda: run_firewall(
+            action, self.log, interface_alias=interface_alias, local_ip=self.host, remote_ip=self.switch_ip))
 
     def finish(self, operation, result):
         self.pending.remove(operation)
@@ -1393,5 +1399,6 @@ if __name__ == "__main__":
         except (AttributeError, OSError):
             pass
     root = tk.Tk()
-    SwitchGui(root)
+    profile = load_profile()
+    SwitchGui(root, host=profile.pc_ip, switch_ip=profile.switch_ip, prefix=profile.prefix)
     root.mainloop()

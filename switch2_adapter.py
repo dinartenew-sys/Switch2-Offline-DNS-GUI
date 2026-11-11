@@ -24,12 +24,13 @@ ERRORS = {
 }
 
 
-def run_adapter_action(action: str, adapter_id: str, log: Callable[[str], None]) -> bool:
+def run_adapter_action(action: str, adapter_id: str, log: Callable[[str], None], *,
+                       profile_ip: str = "192.168.77.1") -> bool:
     """Disable or enable one network adapter, returning whether it succeeded.
 
     Never call this with the adapter that currently holds the Switch 2 profile
-    address (192.168.77.1) - the helper also refuses that itself, but the
-    caller should not rely on that as the only safeguard.
+    address (profile_ip, 192.168.77.1 by default) - the helper also refuses that
+    itself, but the caller should not rely on that as the only safeguard.
     """
     if action not in {"disable", "enable"}:
         raise ValueError(f"Unsupported adapter action: {action}")
@@ -40,7 +41,7 @@ def run_adapter_action(action: str, adapter_id: str, log: Callable[[str], None])
 
     log(f"Asking Windows to {action} the adapter\u2026")
     try:
-        result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id)
+        result = run_helper(__file__, "-Action", action, "-AdapterId", adapter_id, "-ProfileIp", profile_ip)
     except OSError as error:
         log(f"Could not start the adapter helper: {error}")
         return False

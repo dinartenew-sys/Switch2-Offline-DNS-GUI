@@ -4,6 +4,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from switch2_adapter import run_adapter_action
+from switch2_config import LanProfile, MAX_PREFIX, MIN_PREFIX, load_profile, save_profile, validate_profile
+from switch2_lan import any_backup_saved
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
 from switch2_theme_enhanced import (
@@ -57,7 +59,7 @@ def show_dialog(window, root):
 
 
 class LanSettingsDialog:
-    def __init__(self, root, refresh, change, dismiss, renew):
+    def __init__(self, root, refresh, change, dismiss, renew, profile_text=None):
         self.adapters = ()
         self.busy = False
         self.attempted_change = False
@@ -80,7 +82,7 @@ class LanSettingsDialog:
         self.adapter_status = label(panel, "Reading Windows adapters…", bg=BG, fg=MUTED, size=9,
                                     wraplength=510)
         self.adapter_status.pack(anchor="w")
-        label(panel, "192.168.77.1 / 255.255.255.0    •    No IPv4 gateway or DNS servers",
+        label(panel, profile_text or "192.168.77.1 / 255.255.255.0    •    No IPv4 gateway or DNS servers",
               bg=BG, fg=ACCENT, size=9).pack(anchor="w", pady=(8, 4))
         feedback_row = tk.Frame(panel, bg=BG)
         feedback_row.pack(fill="x", pady=(0, 8))
@@ -256,6 +258,45 @@ class AdvancedSettingsDialog:
             activeforeground=TEXT, anchor="w", wraplength=470, highlightthickness=0,
         ).pack(anchor="w", pady=(0, 4))
 
+        # Custom LAN profile. The PC uses the first address; the Switch's is entered
+        # on the console. Changes apply on restart, so editing them never rewrites
+        # a live adapter here.
+        label(panel, "CIVSWITCH LAN profile (applies on restart)", bg=BG, weight="bold").pack(
+            anchor="w", pady=(12, 2)
+        )
+        profile_row = tk.Frame(panel, bg=BG)
+        profile_row.pack(fill="x", pady=(0, 2))
+        for column, heading in enumerate(("PC IP", "Switch IP", f"Prefix (/{MIN_PREFIX}-/{MAX_PREFIX})")):
+            label(profile_row, heading, bg=BG, size=9).grid(row=0, column=column, sticky="w", padx=(0, 10))
+        # Show the saved profile, which may be waiting for a restart, not only the one in use.
+        self.saved_profile = load_profile()
+        self.running_profile = LanProfile(gui.host, gui.switch_ip, gui.prefix)
+        self.pc_ip_var = tk.StringVar(value=self.saved_profile.pc_ip)
+        self.switch_ip_var = tk.StringVar(value=self.saved_profile.switch_ip)
+        self.prefix_var = tk.StringVar(value=str(self.saved_profile.prefix))
+        tk.Entry(profile_row, textvariable=self.pc_ip_var, width=16).grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=(2, 0)
+        )
+        tk.Entry(profile_row, textvariable=self.switch_ip_var, width=16).grid(
+            row=1, column=1, sticky="w", padx=(0, 10), pady=(2, 0)
+        )
+        tk.Entry(profile_row, textvariable=self.prefix_var, width=6).grid(
+            row=1, column=2, sticky="w", pady=(2, 0)
+        )
+        label(
+            panel, "Both addresses must be private and in the same subnet. Default is "
+            "192.168.77.1 / 192.168.77.2 / 24. To change them, first restore the adapter's previous "
+            "settings and remove the firewall rules; after restarting, apply the profile and add the "
+            "rules again, and give the console the new addresses.",
+            bg=BG, fg=MUTED, size=9, wraplength=470
+        ).pack(anchor="w", pady=(2, 0))
+        if self.saved_profile != self.running_profile:
+            label(
+                panel, f"Saved profile {self.describe(self.saved_profile)} is waiting for a restart; "
+                f"this session still uses {self.describe(self.running_profile)}.",
+                bg=BG, fg=AMBER, size=9, wraplength=470
+            ).pack(anchor="w", pady=(2, 0))
+
         # Theme toggle
         theme = get_theme()
         theme_row = tk.Frame(panel, bg=BG)
@@ -275,20 +316,71 @@ class AdvancedSettingsDialog:
 
         show_dialog(self.window, root)
 
+    @staticmethod
+    def describe(profile):
+        return f"{profile.pc_ip} / {profile.switch_ip} / {profile.prefix}"
+
+    def profile_change_blocker(self):
+        """Why a different profile cannot be saved yet, or None.
+
+        The LAN helper recognises the address it applied by the profile in use, so
+        the profile must stay put while that address (and its backup) is on an
+        adapter; firewall rules scoped to the old addresses would be left behind too.
+        """
+        if self.gui.firewall_rules_active:
+            return ("Remove the firewall rules first, then change the LAN profile. "
+                    "Add them again after restarting.")
+        applied = any_backup_saved()
+        if applied is None:
+            return ("Windows could not confirm whether the LAN profile is still applied. "
+                    "Restore the adapter's previous settings, then try again.")
+        if applied:
+            return ("Restore the adapter's previous settings first (CIVSWITCH LAN settings, "
+                    "Restore previous settings), then change the LAN profile.")
+        return None
+
     def apply(self):
+        # Every check runs before anything changes, so a refused Apply changes nothing.
+        try:
+            profile = validate_profile(
+                self.pc_ip_var.get(), self.switch_ip_var.get(), self.prefix_var.get())
+        except ValueError as exc:
+            self.feedback.configure(text=str(exc))
+            return
+        ports = None
         if self.gui.responders is None:
             try:
-                dns_port = int(self.dns_var.get())
-                http_port = int(self.http_var.get())
+                ports = int(self.dns_var.get()), int(self.http_var.get())
             except ValueError:
                 self.feedback.configure(text="Ports must be whole numbers.")
                 return
-            if not (1 <= dns_port <= 65535) or not (1 <= http_port <= 65535):
+            if not all(1 <= port <= 65535 for port in ports):
                 self.feedback.configure(text="Ports must be between 1 and 65535.")
                 return
-            if dns_port == http_port:
+            if ports[0] == ports[1]:
                 self.feedback.configure(text="DNS and HTTP ports must be different.")
                 return
+        if profile != self.saved_profile:
+            if profile != self.running_profile:
+                blocker = self.profile_change_blocker()
+                if blocker:
+                    self.feedback.configure(text=blocker)
+                    return
+            if not save_profile(profile):
+                self.feedback.configure(text="Could not save the LAN profile to disk.")
+                return
+            self.saved_profile = profile
+            if profile == self.running_profile:
+                self.gui.log(f"LAN profile set back to {self.describe(profile)}, the one in use.")
+            else:
+                self.gui.log(
+                    f"LAN profile saved: PC {profile.pc_ip}, Switch {profile.switch_ip}, /{profile.prefix}. "
+                    "Restart the app to use it, then apply the LAN profile, add the firewall rules, "
+                    "and set the same addresses on the console."
+                )
+
+        if ports is not None:
+            dns_port, http_port = ports
             changed_ports = dns_port != self.gui.dns_port or http_port != self.gui.http_port
             self.gui.dns_port = dns_port
             self.gui.http_port = http_port
@@ -417,7 +509,8 @@ class OtherAdaptersDialog:
         self.feedback.configure(
             text=f"Asking Windows to {action} {name}\u2026", fg=AMBER
         )
-        self.gui.work("adapter_toggle", lambda: run_adapter_action(action, adapter_id, self.gui.log))
+        self.gui.work("adapter_toggle", lambda: run_adapter_action(
+            action, adapter_id, self.gui.log, profile_ip=self.gui.host))
 
     def show_toggle_result(self, success):
         action, adapter_id, name = self.pending_toggle

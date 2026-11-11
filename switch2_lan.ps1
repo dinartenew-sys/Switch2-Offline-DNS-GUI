@@ -7,6 +7,11 @@ param(
     [string]$Action,
     [Parameter(Mandatory)]
     [Guid]$AdapterId,
+    # The profile address and subnet to apply. Defaults keep older command lines
+    # (and the historical 192.168.77.1/24 profile) working unchanged.
+    [string]$TargetIp = '192.168.77.1',
+    [ValidateRange(16, 30)]
+    [int]$TargetPrefix = 24,
     [switch]$Elevated
 )
 
@@ -20,8 +25,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 12
 }
 
-$targetIp = '192.168.77.1'
-$targetMask = '255.255.255.0'
+$targetIp = $TargetIp
+$maskBits = ('1' * $TargetPrefix).PadRight(32, '0')
+$targetMask = (0..3 | ForEach-Object { [Convert]::ToByte($maskBits.Substring($_ * 8, 8), 2) }) -join '.'
 $backupKey = 'SOFTWARE\CivSwitchLan'
 $ipv4Key = 'SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $AdapterId.ToString('B')
 $netsh = Join-Path ([Environment]::SystemDirectory) 'netsh.exe'
@@ -126,7 +132,7 @@ function Read-Configuration([uint32]$Index, [switch]$AllowEmptyStatic) {
             $savedAddress = $savedAddresses[0]
             if ($savedAddresses.Count -ne 1 -or [string]$savedAddress.PrefixOrigin -notin @('Manual', '1') -or
                 [string]$savedAddress.Type -notin @('Unicast', '1') -or $savedAddress.SkipAsSource -or
-                $savedAddress.IPAddress -ne $targetIp -or $savedAddress.PrefixLength -ne 24) {
+                $savedAddress.IPAddress -ne $targetIp -or $savedAddress.PrefixLength -ne $TargetPrefix) {
                 throw 'An additional or advanced IPv4 address is saved on the selected adapter.'
             }
             $addresses = @($targetIp)
@@ -633,6 +639,10 @@ try {
         $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
             [Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64
         )
+    }
+    if (-not (Test-IPv4 $targetIp) -or $targetIp -eq '0.0.0.0') {
+        Write-Detail 'The configured profile IPv4 address is invalid.'
+        exit 43
     }
     exit (Invoke-LanAction)
 }

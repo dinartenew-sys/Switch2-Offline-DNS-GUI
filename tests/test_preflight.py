@@ -8,9 +8,30 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from switch2_preflight import _dual_network_routes, _firewall, _isolation  # noqa: E402
+from switch2_preflight import _dual_network_routes, _ethernet, _firewall, _isolation  # noqa: E402
 
 HOST, SWITCH = "192.168.77.1", "192.168.77.2"
+
+
+def _adapter(ip, prefix, *, name="Ethernet", status="Up", kind="Ethernet", state="Preferred"):
+    return [{"id": "00000000-0000-0000-0000-000000000001", "name": name, "type": kind,
+             "status": status, "ipv6_index": 1, "ipv4_gateways": [],
+             "addresses": [{"ip": ip, "prefix": prefix, "state": state}], "configured": []}]
+
+
+class EthernetPrefixTests(unittest.TestCase):
+    def test_default_prefix_passes_on_a_slash_24(self):
+        self.assertEqual(_ethernet(_adapter(HOST, 24), HOST)[0], "pass")
+
+    def test_custom_prefix_passes_when_it_matches(self):
+        state, detail = _ethernet(_adapter("10.0.0.1", 30), "10.0.0.1", prefix=30)
+        self.assertEqual(state, "pass")
+        self.assertIn("/30", detail)
+
+    def test_prefix_mismatch_fails_and_names_the_expected_mask(self):
+        state, detail = _ethernet(_adapter("10.0.0.1", 24), "10.0.0.1", prefix=30)
+        self.assertEqual(state, "fail")
+        self.assertIn("255.255.255.252", detail)
 
 
 def rule(name, port, protocol, interface=("Any",)):
