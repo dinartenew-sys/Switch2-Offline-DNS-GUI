@@ -1,5 +1,7 @@
 """Shared theme, widget helpers, and the secondary dialogs for the Switch 2 GUI."""
 
+import ctypes
+import os
 import tkinter as tk
 from tkinter import ttk
 
@@ -12,8 +14,9 @@ from switch2_lan import any_backup_saved
 from switch2_offline_dns_http import DIAGNOSTIC_PORTS
 from switch2_preflight import list_other_adapters_with_default_route
 from switch2_theme_enhanced import (
-    ACCENT, ACCENT_HOVER, ACCENT_TEXT, AMBER, BG, BORDER, BUTTON, BUTTON_ACTIVE, BUTTON_DISABLED,
-    BUTTON_HOVER, ENTRY_DISABLED, LOG_BG, MUTED, PANEL, RED, SELECTION, TEXT, TEXT_DISABLED, get_theme,
+    ACCENT, ACCENT_HOVER, ACCENT_TEXT, AMBER, BG, BORDER, BUTTON, BUTTON_ACTIVE, BUTTON_BORDER,
+    BUTTON_DISABLED, BUTTON_HOVER, ENTRY_DISABLED, LOG_BG, MUTED, PANEL, RED, SELECTION, TEXT, TEXT_DISABLED,
+    get_theme,
 )
 
 
@@ -34,20 +37,21 @@ def heading(parent, text, *, bg=PANEL):
 
 
 class FlatButton(tk.Button):
-    """A flat button whose colours follow its state.
+    """A flat, outlined button whose colours follow its state.
 
     Tk keeps a disabled button's background, so without this a disabled button looks
     almost the same as an enabled one. Colours are repainted whenever the state
-    changes, and on hover, so call sites only ever set state.
+    changes, and on hover, so call sites only ever set state. The one-pixel outline
+    turns accent-coloured while the button has keyboard focus.
     """
 
     def __init__(self, parent, text, command, *, primary=False, small=False):
         self.primary = primary
         self.hovered = False
         super().__init__(
-            parent, text=text, command=command, font=(FONT, 9 if small else 10, "bold"),
-            relief="flat", bd=0, highlightthickness=0, padx=10 if small else 14,
-            pady=3 if small else 7, disabledforeground=TEXT_DISABLED,
+            parent, text=text, command=command, font=(FONT, 9 if small else 10, "bold" if primary else "normal"),
+            relief="flat", bd=0, highlightthickness=1, highlightcolor=ACCENT, padx=10 if small else 14,
+            pady=3 if small else 6, disabledforeground=TEXT_DISABLED,
         )
         self.bind("<Enter>", lambda event: self.set_hover(True), add="+")
         self.bind("<Leave>", lambda event: self.set_hover(False), add="+")
@@ -60,13 +64,15 @@ class FlatButton(tk.Button):
     def paint(self):
         if str(self.cget("state")) == "disabled":
             colours = dict(bg=BUTTON_DISABLED, fg=TEXT_DISABLED, activebackground=BUTTON_DISABLED,
-                           activeforeground=TEXT_DISABLED, cursor="arrow")
+                           activeforeground=TEXT_DISABLED, highlightbackground=BORDER, cursor="arrow")
         elif self.primary:
-            colours = dict(bg=ACCENT_HOVER if self.hovered else ACCENT, fg=ACCENT_TEXT,
-                           activebackground=ACCENT_HOVER, activeforeground=ACCENT_TEXT, cursor="hand2")
+            fill = ACCENT_HOVER if self.hovered else ACCENT
+            colours = dict(bg=fill, fg=ACCENT_TEXT, activebackground=ACCENT_HOVER, activeforeground=ACCENT_TEXT,
+                           highlightbackground=fill, cursor="hand2")
         else:
             colours = dict(bg=BUTTON_HOVER if self.hovered else BUTTON, fg=TEXT,
-                           activebackground=BUTTON_ACTIVE, activeforeground=TEXT, cursor="hand2")
+                           activebackground=BUTTON_ACTIVE, activeforeground=TEXT,
+                           highlightbackground=BUTTON_BORDER, cursor="hand2")
         super().configure(**colours)
 
     def configure(self, cnf=None, **kwargs):
@@ -107,6 +113,36 @@ def divider(parent, *, bg=BORDER):
     return tk.Frame(parent, height=1, bg=bg)
 
 
+def card(parent, *, bg=PANEL, **options):
+    """A panel with the theme's one-pixel outline; `options` are the frame's padx, pady or width."""
+    return tk.Frame(parent, bg=bg, highlightthickness=1, highlightbackground=BORDER, **options)
+
+
+def style_title_bar(window):
+    """A dark title bar on Windows 10 and 11 while the theme is dark; elsewhere nothing changes."""
+    if os.name != "nt" or get_theme().mode != "dark":
+        return
+    try:
+        user32, dwmapi = ctypes.windll.user32, ctypes.windll.dwmapi
+        user32.GetParent.argtypes = [ctypes.c_void_p]
+        user32.GetParent.restype = ctypes.c_void_p
+        dwmapi.DwmSetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_int32
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_uint32]
+        # Tk's toplevel widget sits inside the window that owns the title bar.
+        handle = user32.GetParent(window.winfo_id())
+        dark = ctypes.c_int32(1)
+        # 20 is DWMWA_USE_IMMERSIVE_DARK_MODE; Windows 10 builds before 20H1 used 19.
+        for attribute in (20, 19):
+            if dwmapi.DwmSetWindowAttribute(handle, attribute, ctypes.byref(dark), ctypes.sizeof(dark)) == 0:
+                # Redraw the frame now; otherwise the change waits for the next frame repaint.
+                user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)  # NOSIZE, NOMOVE, NOZORDER, FRAMECHANGED
+                return
+    except (AttributeError, OSError):
+        pass
+
+
 def apply_styles(root):
     """Dark ttk styles for the adapter drop-down and the scrollbars (the native ones are white)."""
     style = ttk.Style(root)
@@ -120,7 +156,7 @@ def apply_styles(root):
         "TCombobox",
         fieldbackground=[("readonly", LOG_BG), ("disabled", ENTRY_DISABLED)],
         foreground=[("disabled", TEXT_DISABLED)],
-        background=[("active", BUTTON_HOVER), ("disabled", BUTTON_DISABLED)],
+        background=[("disabled", BUTTON_DISABLED), ("active", BUTTON_HOVER), ("readonly", BUTTON)],
         bordercolor=[("focus", ACCENT)],
     )
     root.option_add("*TCombobox*Listbox.background", LOG_BG)
@@ -130,7 +166,7 @@ def apply_styles(root):
     root.option_add("*TCombobox*Listbox.font", (FONT, 10))
     style.configure(
         "Vertical.TScrollbar", background=BUTTON, troughcolor=LOG_BG, bordercolor=LOG_BG,
-        arrowcolor=MUTED, lightcolor=BUTTON, darkcolor=BUTTON, gripcount=0,
+        arrowcolor=MUTED, lightcolor=BUTTON, darkcolor=BUTTON, gripcount=0, width=10, arrowsize=10,
     )
     style.map("Vertical.TScrollbar", background=[("active", BUTTON_HOVER)])
 
@@ -140,6 +176,7 @@ def open_dialog(root, title, on_close):
     window = tk.Toplevel(root)
     window.title(title)
     window.configure(bg=BG)
+    style_title_bar(window)
     window.transient(root)
     window.resizable(False, False)
     window.protocol("WM_DELETE_WINDOW", on_close)
@@ -153,6 +190,8 @@ def open_dialog(root, title, on_close):
 def show_dialog(window, root):
     """Centre a finished dialog over the main window and make it modal."""
     window.update_idletasks()
+    # Now that the window exists on screen its frame can take the theme.
+    style_title_bar(window)
     x = root.winfo_rootx() + max(0, (root.winfo_width() - window.winfo_reqwidth()) // 2)
     y = root.winfo_rooty() + max(0, (root.winfo_height() - window.winfo_reqheight()) // 3)
     window.geometry(f"+{x}+{y}")

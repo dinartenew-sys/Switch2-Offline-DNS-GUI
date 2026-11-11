@@ -22,6 +22,7 @@ COLORS_DARK = {
     "button_hover": "#33485F",
     "button_active": "#3A5068",
     "button_disabled": "#1A2533",
+    "button_border": "#34485E",
     "text_disabled": "#5E6E80",
     "entry_disabled": "#141D29",
     "notice_bg": "#30291F",
@@ -52,6 +53,7 @@ COLORS_LIGHT = {
     "button_hover": "#CBD5E1",
     "button_active": "#B6C2D2",
     "button_disabled": "#EEF2F6",
+    "button_border": "#CBD5E1",
     "text_disabled": "#94A3B8",
     "entry_disabled": "#F1F5F9",
     "notice_bg": "#FEF3C7",
@@ -129,6 +131,7 @@ BUTTON = get_color("button")
 BUTTON_HOVER = get_color("button_hover")
 BUTTON_ACTIVE = get_color("button_active")
 BUTTON_DISABLED = get_color("button_disabled")
+BUTTON_BORDER = get_color("button_border")
 TEXT_DISABLED = get_color("text_disabled")
 ENTRY_DISABLED = get_color("entry_disabled")
 NOTICE_BG = get_color("notice_bg")
