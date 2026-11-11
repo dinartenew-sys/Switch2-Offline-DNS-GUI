@@ -1,10 +1,12 @@
 import os
+import ipaddress
 import queue
 import subprocess
 import sys
 import tempfile
 import threading
 import tkinter as tk
+from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
@@ -36,6 +38,9 @@ from switch2_self_test import run_checks
 from switch2_servers import describe
 from switch2_link import start_link_watch
 from switch2_log_utils import save_log_text
+from switch2_injector import (
+    InjectionCancelled, check_loader, load_js, send_js, validate_target,
+)
 
 
 PC_IP = "192.168.77.1"
@@ -83,6 +88,11 @@ class SwitchGui:
         self.dns_port = dns_port
         self.http_port = http_port
         self.events = queue.Queue()
+        # Separate, explicit CivSwitch JS sender. Never auto-send on connect.
+        self.inject_target_ip = tk.StringVar(value=self.switch_ip)
+        self.inject_target_port = tk.StringVar(value="9026")
+        self.inject_payload_path = tk.StringVar(value="")
+        self.inject_cancel = threading.Event()
         self.responders = None
         self.pending = set()
         self.session = None
@@ -144,7 +154,7 @@ class SwitchGui:
 
         self.log_path, self.log_file = self._open_session_log()
 
-        root.title(f"Switch 2 Offline DNS v4.0 [Admin] - build {build_id()}")
+        root.title(f"Switch 2 Offline Toolkit v4.1 [Admin] - build {build_id()}")
         icon = Path(__file__).with_name("app_icon.ico")
         if icon.exists():
             try:
@@ -153,8 +163,8 @@ class SwitchGui:
             except tk.TclError:
                 pass
         root.configure(bg=BG)
-        root.geometry("1200x720")
-        root.minsize(1040, 680)
+        root.geometry("1220x800")
+        root.minsize(1080, 740)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.build()
         self.log("Ready. Connect the PC to the Switch 2 over Ethernet, through the dock or the router the Switch uses.")
@@ -193,7 +203,7 @@ class SwitchGui:
         layout = tk.Frame(self.root, bg=BG, padx=22, pady=18)
         layout.pack(fill="both", expand=True)
         layout.columnconfigure(0, weight=1)
-        layout.rowconfigure(3, weight=1)
+        layout.rowconfigure(4, weight=1)
 
         header = tk.Frame(layout, bg=BG)
         header.grid(row=0, column=0, sticky="ew")
@@ -201,10 +211,10 @@ class SwitchGui:
         label(header, "DIRECT ETHERNET  /  WINDOWS", bg=BG, fg=ACCENT, size=9, weight="bold").grid(
             row=0, column=0, sticky="w"
         )
-        label(header, "Switch 2 Offline DNS", bg=BG, size=25, weight="bold").grid(
+        label(header, "Switch 2 Offline Toolkit", bg=BG, size=25, weight="bold").grid(
             row=1, column=0, sticky="w"
         )
-        label(header, "Local DNS and HTTP responder for the wired connection test.",
+        label(header, "Offline DNS/HTTP responder + integrated CivSwitch JS payload sender.",
               bg=BG, fg=MUTED).grid(row=2, column=0, sticky="w", pady=(1, 0))
         self.status = label(
             header, "SERVER STOPPED", bg=PANEL, fg=MUTED, size=9, weight="bold", padx=13, pady=7
@@ -237,8 +247,10 @@ class SwitchGui:
             "Internet Connection Sharing off.", bg="#30291F", fg=AMBER, size=9
         ).pack(anchor="w")
 
+        self.build_injector(layout)
+
         body = tk.Frame(layout, bg=BG)
-        body.grid(row=3, column=0, sticky="nsew")
+        body.grid(row=4, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
         left = tk.Frame(body, bg=BG)
@@ -249,7 +261,7 @@ class SwitchGui:
         self.build_setup(body)
 
         footer = tk.Frame(layout, bg=BG)
-        footer.grid(row=4, column=0, sticky="ew", pady=(9, 0))
+        footer.grid(row=5, column=0, sticky="ew", pady=(9, 0))
         footer.columnconfigure(0, weight=1)
         self.cleanup_banner = label(footer, "", bg=BG, fg=ACCENT, size=9, weight="bold", wraplength=800)
         self.cleanup_banner.grid(row=0, column=0, sticky="w")
@@ -259,6 +271,192 @@ class SwitchGui:
         self.router_status = label(router_row, FOOTER_TEXT, bg=BG, fg=MUTED, size=9, wraplength=680)
         self.router_status.pack(side="left")
         self.renew_button = button(router_row, RENEW_TEXT, self.renew_ipv4)
+
+    def build_injector(self, layout):
+        """Keep the payload injector in the same window as DNS/HTTP controls."""
+        frame = tk.Frame(layout, bg=PANEL, padx=13, pady=9)
+        frame.grid(row=3, column=0, sticky="ew", pady=(0, 11))
+
+        heading = tk.Frame(frame, bg=PANEL)
+        heading.pack(fill="x", pady=(0, 6))
+        label(heading, "CIVSWITCH PAYLOAD INJECTOR", fg=ACCENT, size=10, weight="bold").pack(side="left")
+        label(heading, "Manual JS send to the waiting loader (TCP 9026)",
+              fg=MUTED, size=9).pack(side="left", padx=(12, 0))
+        self.inject_status = label(heading, "NOT CHECKED", fg=MUTED, size=9, weight="bold")
+        self.inject_status.pack(side="right")
+
+        controls = tk.Frame(frame, bg=PANEL)
+        controls.pack(fill="x")
+        label(controls, "Switch IP", size=9).pack(side="left", padx=(0, 5))
+        self.inject_ip_entry = tk.Entry(
+            controls, textvariable=self.inject_target_ip, width=15, font=("Consolas", 10),
+            bg=LOG_BG, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+            highlightthickness=1, highlightbackground=BORDER,
+        )
+        self.inject_ip_entry.pack(side="left", ipady=8, padx=(0, 8))
+        label(controls, "Port", size=9).pack(side="left", padx=(0, 5))
+        self.inject_port_entry = tk.Entry(
+            controls, textvariable=self.inject_target_port, width=5, font=("Consolas", 10),
+            bg=LOG_BG, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+            highlightthickness=1, highlightbackground=BORDER,
+        )
+        self.inject_port_entry.pack(side="left", ipady=8, padx=(0, 10))
+        self.inject_path_entry = tk.Entry(
+            controls, textvariable=self.inject_payload_path, font=("Segoe UI", 9),
+            bg=LOG_BG, fg=TEXT, readonlybackground=LOG_BG, relief="flat", bd=0,
+            highlightthickness=1, highlightbackground=BORDER, state="readonly",
+        )
+        self.inject_path_entry.pack(side="left", fill="x", expand=True, ipady=8, padx=(0, 7))
+        self.inject_browse = button(controls, "Browse JS…", self.browse_payload)
+        self.inject_browse.pack(side="left", padx=(0, 7))
+        self.inject_check = button(controls, "Check loader", self.check_injector)
+        self.inject_check.pack(side="left", padx=(0, 7))
+        self.inject_send = button(controls, "Send JS", self.send_payload, primary=True)
+        self.inject_send.pack(side="left")
+        for variable in (self.inject_target_ip, self.inject_target_port):
+            variable.trace_add("write", self.injector_target_changed)
+        self.inject_payload_path.trace_add("write", lambda *_args: self.refresh_buttons())
+
+    def injector_target_changed(self, *_args):
+        self.inject_status.configure(text="NOT CHECKED", fg=MUTED)
+        self.refresh_buttons()
+
+    def browse_payload(self):
+        selected = filedialog.askopenfilename(
+            parent=self.root, title="Choose a CivSwitch JavaScript payload",
+            filetypes=[("JavaScript payloads", "*.js"), ("All files", "*.*")],
+        )
+        if selected:
+            self.inject_payload_path.set(selected)
+            self.log(f"Injector: selected {Path(selected).name} (not sent).")
+
+    def injector_target(self):
+        try:
+            return validate_target(self.inject_target_ip.get(), self.inject_target_port.get())
+        except ValueError as exc:
+            self.inject_status.configure(text="INVALID TARGET", fg=RED)
+            self.log(f"Injector: {exc}")
+            return None
+
+    def verify_injector_isolation(self, target):
+        """Fail closed if Windows cannot confirm the isolated wired profile."""
+        try:
+            subnet = ipaddress.IPv4Network(f"{self.host}/24", strict=False)
+            if ipaddress.IPv4Address(target) not in subnet:
+                raise ValueError(f"Switch IP must be on the PC's wired subnet ({subnet}).")
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        checks = run_preflight(
+            self.host, target, adapter_id=self.lan_adapter_id,
+            dual_network=self.dual_network,
+            firewall_interface=self.offline_adapter_name() if self.dual_network else None,
+        )
+        states = {name: (state, detail) for name, state, detail in checks or ()}
+        # Firewalls' inbound DNS/HTTP allow rules are *not* isolation proof.
+        # Fail closed for any unreadable or incomplete Windows networking check.
+        for name in ("Ethernet", "Default routes", "Isolation"):
+            state, detail = states.get(name, ("unknown", "No result"))
+            if state != "pass":
+                raise RuntimeError(f"Offline check failed ({name}: {state}). {detail} "
+                                   "Confirm the console LAN, default routes, forwarding, "
+                                   "ICS and bridge settings; retry only when checks pass.")
+        # These are read-only software checks, not absolute proof of physical isolation.
+        return True
+
+    def check_injector(self):
+        if self.closing or self.pending & {"inject_check", "inject_send", "lan", "renew", "firewall"}:
+            return
+        target = self.injector_target()
+        if target is None:
+            return
+        self.inject_cancel = threading.Event()
+        self.inject_status.configure(text="CHECKING…", fg=AMBER)
+        host, port = target
+
+        def task():
+            try:
+                self.verify_injector_isolation(host)
+                if self.inject_cancel.is_set():
+                    raise InjectionCancelled("Operation cancelled.")
+                ready = check_loader(host, port)
+                if ready:
+                    return True, f"TCP {host}:{port} accepted a connection (loader identity not verified)."
+                return False, f"No TCP listener reachable at {host}:{port}. Open CivSwitch first."
+            except (OSError, RuntimeError, InjectionCancelled, ValueError) as exc:
+                return False, str(exc)
+
+        self.work("inject_check", task)
+
+    def send_payload(self):
+        if self.closing or self.pending & {"inject_check", "inject_send", "lan", "renew", "firewall"}:
+            return
+        target = self.injector_target()
+        if target is None:
+            return
+        path = self.inject_payload_path.get().strip()
+        if not path:
+            self.log("Injector: select a .js payload first.")
+            return
+        try:
+            payload = load_js(path)
+        except (OSError, ValueError) as exc:
+            self.inject_status.configure(text="INVALID JS FILE", fg=RED)
+            self.log(f"Injector: {exc}")
+            return
+        if not messagebox.askyesno(
+            "Confirm JavaScript payload",
+            f"Send {Path(path).name} ({len(payload):,} bytes) to {target[0]}:{target[1]}?\n\n"
+            "CivSwitch may immediately execute this JavaScript. Only send a file "
+            "you have reviewed and trust. A fresh Windows network/isolation "
+            "check will run before transfer.",
+            parent=self.root,
+        ):
+            self.log("Injector: send cancelled before connection.")
+            return
+        host, port = target
+        self.inject_cancel = threading.Event()
+        self.inject_status.configure(text="VERIFYING / SENDING…", fg=AMBER)
+        self.log(f"Injector: preparing {Path(path).name} for {host}:{port}.")
+
+        def task():
+            try:
+                self.verify_injector_isolation(host)
+                if self.inject_cancel.is_set():
+                    raise InjectionCancelled("Operation cancelled.")
+                return True, send_js(host, port, path, payload_bytes=payload,
+                                     cancelled=self.inject_cancel)
+            except (OSError, RuntimeError, InjectionCancelled, ValueError) as exc:
+                return False, str(exc)
+
+        self.work("inject_send", task)
+
+    def show_injector_result(self, operation, result):
+        success, detail = result if isinstance(result, tuple) and len(result) == 2 else (False, "No result")
+        if operation == "inject_check":
+            self.inject_status.configure(text="TCP OPEN" if success else "CHECK FAILED",
+                                         fg=ACCENT if success else RED)
+            self.log(f"Injector check: {detail}")
+            return
+        if not success:
+            self.inject_status.configure(text="SEND FAILED", fg=RED)
+            self.log(f"Injector: {detail} If a connection dropped after sending, "
+                     "execution may still have occurred on the console.")
+            return
+        self.inject_status.configure(text="SENT / RESPONSE TIMEOUT" if detail.timed_out else "SENT",
+                                     fg=AMBER if detail.timed_out else ACCENT)
+        self.log(f"Injector: sent {detail.bytes_sent} UTF-8 bytes to the loader.")
+        if detail.text:
+            lines = detail.text.splitlines()
+            for line in lines[:120]:
+                self.log(f"  Loader: {line[:500]}")
+            if len(lines) > 120:
+                self.log(f"Injector: {len(lines) - 120} additional reply line(s) omitted from the activity log.")
+        else:
+            self.log("Injector: no text reply received; console execution is not confirmed.")
+        if detail.truncated:
+            self.log("Injector: reply was truncated to its size limit.")
+        if detail.timed_out:
+            self.log("Injector: response timed out after send; this does not prove execution failed.")
 
     def build_activity(self, left):
         activity = tk.Frame(left, bg=PANEL, padx=13, pady=11)
@@ -371,19 +569,22 @@ class SwitchGui:
         transitioning = bool(self.pending & {"start", "stop"})
         lan_closed = self.lan_dialog is None
         sequence_lock = bool(self.sequence_active)
+        inject_busy = bool(self.pending & {"inject_check", "inject_send"})
         can_start = (open_window and lan_closed and not running and not sequence_lock
-                     and not self.pending & {"start", "stop", "preflight", "test", "lan", "renew"})
-        can_stop = open_window and running and not transitioning
+                     and not self.pending & {"start", "stop", "preflight", "test", "lan", "renew"}
+                     and not inject_busy)
+        can_stop = open_window and running and not transitioning and not inject_busy
         can_test = can_stop and "test" not in self.pending and not sequence_lock
         can_change_rules = (open_window and lan_closed and not sequence_lock
-                             and not self.pending & {"firewall", "preflight"})
+                             and not self.pending & {"firewall", "preflight"} and not inject_busy)
         self.start_button.configure(
             state="normal" if can_start else "disabled", bg=ACCENT if can_start else "#26364A"
         )
         self.stop_button.configure(state="normal" if can_stop else "disabled")
         self.test_button.configure(state="normal" if can_test else "disabled")
         can_configure_lan = (open_window and lan_closed and not running and not sequence_lock
-                             and not self.pending & {"start", "stop", "test", "firewall", "lan", "preflight", "renew"})
+                             and not self.pending & {"start", "stop", "test", "firewall", "lan", "preflight", "renew"}
+                             and not inject_busy)
         self.lan_button.configure(state="normal" if can_configure_lan else "disabled")
         self.setup_button.configure(state="normal" if can_change_rules else "disabled")
         for control in (self.firewall_add, self.firewall_remove):
@@ -396,8 +597,19 @@ class SwitchGui:
             text="Running sequence…" if sequence_lock else "Run full sequence",
         )
         self.advanced_button.configure(
-            state="normal" if open_window and lan_closed and not sequence_lock else "disabled"
+            state="normal" if open_window and lan_closed and not sequence_lock and not inject_busy else "disabled"
         )
+        can_inject = (open_window and lan_closed and not sequence_lock and not self.pending & {
+            "inject_check", "inject_send", "lan", "renew", "firewall", "start", "stop", "preflight",
+        })
+        self.inject_check.configure(state="normal" if can_inject else "disabled")
+        self.inject_send.configure(
+            state="normal" if can_inject and bool(self.inject_payload_path.get()) else "disabled",
+            bg=ACCENT if can_inject and self.inject_payload_path.get() else "#26364A",
+        )
+        self.inject_browse.configure(state="normal" if can_inject else "disabled")
+        self.inject_ip_entry.configure(state="normal" if can_inject else "disabled")
+        self.inject_port_entry.configure(state="normal" if can_inject else "disabled")
         self.manage_adapters_button.configure(
             state="normal" if (open_window and self.adapters_dialog is None and not sequence_lock
                                and not self.dual_network) else "disabled"
@@ -1065,6 +1277,9 @@ class SwitchGui:
             )
             if not self.closing:
                 self.refresh_setup()
+        elif operation in ("inject_check", "inject_send"):
+            if not self.closing:
+                self.show_injector_result(operation, result)
         elif operation == "other_adapters":
             if self.adapters_dialog is not None:
                 self.adapters_dialog.show_candidates(result)
@@ -1135,6 +1350,7 @@ class SwitchGui:
         if self.closing:
             return
         self.closing = True
+        self.inject_cancel.set()
         self.link_watch_stop.set()
         self.cancel_isolation_check()
         self.sequence_active = None
@@ -1156,7 +1372,8 @@ class SwitchGui:
         if self.responders is not None:
             self.stop()
             return False
-        if self.pending & {"firewall", "lan", "renew", "other_adapters", "adapter_toggle"}:
+        if self.pending & {"firewall", "lan", "renew", "other_adapters", "adapter_toggle",
+                           "inject_check", "inject_send"}:
             return False
         if self.log_file is not None:
             try:

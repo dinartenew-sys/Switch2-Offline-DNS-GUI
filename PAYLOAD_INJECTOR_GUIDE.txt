@@ -1,0 +1,15 @@
+CIVSWITCH PAYLOAD INJECTOR QUICK START
+======================================
+In this integrated GUI: prepare offline Switch 2 LAN -> start original DNS/HTTP
+servers -> open CivSwitch loader on Switch 2 -> Browse JS -> Check loader
+(optional) -> Send JS with explicit confirmation. Results appear in Activity.
+
+Wire protocol: TCP to console:9026, UTF-8 JavaScript, shutdown write side,
+read console response until close or timeout. Based on Gezine/CivSwitch's
+send_js.py. Cannot promise no telemetry; verify physical/network isolation.
+
+The port check is an empty TCP connection: it is not proof the peer is the
+CivSwitch loader. Read and trust payloads before you send them.
+
+NO GITHUB REPOSITORY CHANGES. NO STALE PRECOMPILED EXE. Use
+Open_Switch2_GUI.bat or build_exe.bat on Windows.
