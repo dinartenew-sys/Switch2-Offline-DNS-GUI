@@ -1,7 +1,7 @@
 @echo off
 rem Builds dist\Switch2_Offline_DNS_GUI.exe - a single file that runs without Python installed.
-rem Needs Python 3 with PyInstaller and ruff:  python -m pip install pyinstaller ruff
-rem Also needs PSScriptAnalyzer:  Install-Module PSScriptAnalyzer -Scope CurrentUser
+rem Needs the tools in requirements-build.txt:  python -m pip install -r requirements-build.txt
+rem Also needs PSScriptAnalyzer:  Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser
 setlocal
 cd /d "%~dp0"
 rem A running copy of the app locks the exe, so PyInstaller could not replace it and the
@@ -27,6 +27,8 @@ for /f "delims=" %%i in ('git status --porcelain 2^>nul') do set "BUILD_DIRTY=+"
 for /f "delims=" %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set "BUILD_DATE=%%i"
 if not exist build mkdir build
 >build\build_id.txt echo %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%)
+rem The manifest lets the exe detect a missing or mismatched helper at start-up.
+python switch2_resources.py build\resources.json || (echo A required file is missing - not building. & exit /b 1)
 echo Build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%)
 python -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --optimize 2 ^
@@ -34,6 +36,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --icon "%~dp0app_icon.ico" ^
     --add-data "%~dp0app_icon.ico;." ^
     --add-data "%~dp0build\build_id.txt;." ^
+    --add-data "%~dp0build\resources.json;." ^
     --workpath build --specpath build --distpath dist ^
     --add-data "%~dp0switch2_adapter.ps1;." ^
     --add-data "%~dp0switch2_firewall.ps1;." ^
@@ -43,4 +46,9 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
         echo PyInstaller failed, so dist\Switch2_Offline_DNS_GUI.exe was NOT updated.
         exit /b 1
     )
+rem Smoke-test the new exe itself: it checks its bundled files and Tk, writes the result
+rem and exits, without elevation, a window or any network change.
+if exist build\smoke.json del build\smoke.json
+start "" /wait "dist\Switch2_Offline_DNS_GUI.exe" --smoke-test "%~dp0build\smoke.json"
+python tools\check_smoke.py build\smoke.json || (echo The built exe failed its smoke test. See build\smoke.json. & exit /b 1)
 echo Built dist\Switch2_Offline_DNS_GUI.exe - build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%).
