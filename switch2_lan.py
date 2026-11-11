@@ -7,6 +7,7 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -52,14 +53,22 @@ ERRORS = {
     42: "Dual-network mode: the selected adapter carries your internet connection (it has a "
         "default gateway). Choose the adapter connected to the offline access point.",
     43: "The configured LAN profile address is not a valid IPv4 address. Check Advanced settings.",
+    44: "Windows could not restore the IPv4 settings because the profile address is still on the "
+        "adapter. The backup is still available for another attempt.",
+    45: "Recovery stopped: the adapter holds IPv4 settings other than the toolkit's leftover profile "
+        "address, so nothing was removed. The backup is still available.",
     50: "Windows could not prepare the restored Ethernet adapter for IPv4 renewal.",
     51: "Windows could not renew Ethernet IPv4.",
     52: "Windows timed out while renewing Ethernet IPv4.",
 }
 
-# The helper renews DHCP only after a restore or cleanup has itself completed, so for
-# those two actions these codes mean the settings changed and only the router address is missing.
+# The helper renews DHCP only after a restore has itself completed, so for a restore
+# these codes mean the settings changed and only the router address is missing.
 NO_ROUTER_ADDRESS = {50, 51, 52}
+# The one restore failure the app may recover from by itself: automatic IPv4 is back
+# on but the toolkit's own profile address was left behind (exit 44). Every other
+# restore failure (36 and the rest) is reported as it is, never "cleaned up".
+RECOVERABLE_CONFLICT = 44
 
 PENDING = {
     ("apply", 40): "CIVSWITCH LAN settings were saved. Waiting for Windows to activate the LAN profile.",
@@ -147,6 +156,26 @@ def list_lan_adapters() -> tuple[LanAdapter, ...]:
     return tuple(sorted(adapters, key=lambda adapter: (adapter.status != "Up", adapter.name.casefold())))
 
 
+def flush_dns_cache(log: Callable[[str], None]) -> bool:
+    """Best-effort clear of the Windows DNS client cache once a restore is confirmed.
+
+    The cache is PC-wide, not per adapter. A failure here is reported on its own and
+    never changes whether the restore itself succeeded.
+    """
+    ipconfig = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "ipconfig.exe"
+    try:
+        subprocess.run(
+            [str(ipconfig), "/flushdns"], capture_output=True, encoding="utf-8", errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW, timeout=10, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"Could not clear the Windows DNS cache ({error.__class__.__name__}). "
+            "The restored adapter settings are unaffected.")
+        return False
+    log("Cleared the Windows DNS cache (PC-wide).")
+    return True
+
+
 def run_lan(
     action: str, adapter_id: str, log: Callable[[str], None], *,
     target_ip: str = "192.168.77.1", prefix: int = 24, retry_restore: bool = True,
@@ -171,7 +200,7 @@ def run_lan(
     elif action == "restore":
         log("Restoring the adapter's previous IPv4 settings…")
     elif action == "cleanup":
-        log("Cleaning up conflicting IPv4 addresses on the Ethernet adapter…")
+        log("Removing the leftover profile address from the Ethernet adapter…")
     else:
         log("Renewing Ethernet IPv4…")
     try:
@@ -197,24 +226,23 @@ def run_lan(
             report(f"Applied CIVSWITCH LAN settings. The adapter uses {target_ip}/{prefix}.")
         elif action == "restore":
             report("Restored the adapter's previous IPv4 settings.")
+            flush_dns_cache(log)
         elif action == "cleanup":
-            report("IPv4 cleanup complete. Extra addresses removed and DHCP renewed.")
+            report(f"Removed the leftover profile address {target_ip}/{prefix}.")
         else:
             report("IPv4 renewal check finished. Checking for the router's address and gateway.")
         return "ready"
 
-    if action in {"restore", "cleanup"} and result.returncode in NO_ROUTER_ADDRESS:
-        if action == "restore":
-            report("Restored the adapter's previous IPv4 settings. Windows has no router address yet; "
-                   "connect the cable to your router.")
-        else:
-            report("IPv4 cleanup complete. Extra addresses removed.")
+    if action == "restore" and result.returncode in NO_ROUTER_ADDRESS:
+        report("Restored the adapter's previous IPv4 settings. Windows has no router address yet; "
+               "connect the cable to your router.")
+        flush_dns_cache(log)
         return "ready"
 
-    # Auto-fix: if restore fails with IPv4 conflicts, clean up and retry once.
-    # A second failure is reported, so a problem cleanup cannot fix does not loop.
-    if action == "restore" and result.returncode == 36 and retry_restore:
-        report("Detected conflicting IPv4 addresses. Auto-fixing and retrying restore…")
+    # Recover once from the toolkit's own leftover profile address, then retry.
+    # A second failure is reported, so a problem the recovery cannot fix does not loop.
+    if action == "restore" and result.returncode == RECOVERABLE_CONFLICT and retry_restore:
+        report("The profile address was left on the adapter. Removing only that address and retrying restore…")
         if run_lan("cleanup", adapter_id, log, target_ip=target_ip, prefix=prefix) == "ready":
             log("IPv4 fixed. Retrying restore…")
             return run_lan("restore", adapter_id, log, target_ip=target_ip, prefix=prefix,

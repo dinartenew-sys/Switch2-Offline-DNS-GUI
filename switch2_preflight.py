@@ -47,6 +47,9 @@ $adapters = foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetA
         ipv4_gateways = @($properties.GatewayAddresses | Where-Object {
             $null -ne $_.Address -and $_.Address.AddressFamily -eq 'InterNetwork'
         } | ForEach-Object { $_.Address.ToString() })
+        ipv4_dns = @($properties.DnsAddresses | Where-Object {
+            $_.AddressFamily -eq 'InterNetwork'
+        } | ForEach-Object { $_.ToString() })
         configured = $configured
     }
 }
@@ -313,11 +316,14 @@ def _dual_network_routes(found, offline_name, unreadable):
         return "fail", (f"The offline adapter {offline_name} has a default route ({_families(on_offline)})"
                         f"{_ipv6_note(on_offline)}, so its access point may reach the internet. Use one "
                         f"with nothing in its internet port.{suffix}")
+    if unreadable:
+        # An unread family could hold a route on the offline adapter, so an allowed
+        # route in the other family is not enough to pass.
+        return "unknown", (f"Unable to read {' and '.join(unreadable)} default routes, so the offline "
+                           "adapter cannot be confirmed route-free.")
     if found:
         carriers = sorted({entry.partition(" on ")[2] for entry in found})
-        return "pass", f"Internet stays on {', '.join(carriers[:3])}; the offline adapter has no default route.{suffix}"
-    if unreadable:
-        return "unknown", f"Unable to read {' and '.join(unreadable)} default routes."
+        return "pass", f"Internet stays on {', '.join(carriers[:3])}; the offline adapter has no default route."
     return "pass", "No default routes found; the offline adapter cannot reach the internet."
 
 
@@ -409,6 +415,8 @@ class LanIPv4Status:
     ready: bool
     dhcp_enabled: bool | None = None
     link_up: bool = False
+    # IPv4 DNS servers Windows lists for the adapter: configuration only, never a lookup test.
+    dns_servers: tuple[str, ...] = ()
 
 
 def _usable_ipv4(value):
@@ -451,6 +459,7 @@ def _select_lan_ipv4(adapters, adapter_id=None, profile_ip="192.168.77.1"):
             routed_ip is not None and gateway is not None,
             dhcp_enabled=adapter.get("ipv4_dhcp_enabled"),
             link_up=up,
+            dns_servers=tuple(str(value) for value in adapter.get("ipv4_dns", ()) if up),
         ))
 
     if selected_id is not None:

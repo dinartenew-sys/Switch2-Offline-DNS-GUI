@@ -249,6 +249,27 @@ class MainWindowTests(unittest.TestCase):
         self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
         self.assertIn("Stopping the server", self.gui.log_view.get("1.0", "end"))
 
+    def test_watchdog_stops_the_server_when_isolation_cannot_be_confirmed(self):
+        # Finding 3: unknown, warn, and a failed check all stop the server, like startup.
+        app = load_gui()
+        self.replace(app, "ISOLATION_CHECK_INTERVAL", 0.05)
+        self.gui.dual_network = True
+
+        def broken(host):
+            raise OSError("read failed")
+
+        for second in (("unknown", "Unable to read."), ("warn", "Sharing state unknown."), broken):
+            with self.subTest(second=second):
+                if callable(second):
+                    results = iter([lambda host: ("pass", "ok"), broken])
+                    self.replace(app, "check_isolation", lambda host: next(results)(host))
+                else:
+                    self.isolation_results = [("pass", "ok"), second]
+                self.gui.start()
+                self.wait_until(lambda: self.gui.status["text"] == "SERVER RUNNING")
+                self.wait_until(lambda: self.gui.status["text"] == "SERVER STOPPED" and not self.gui.pending)
+                self.assertIn("Stopping the server", self.gui.log_view.get("1.0", "end"))
+
     def test_dual_network_mode_ties_firewall_rules_to_the_offline_adapter(self):
         from switch2_preflight import LanIPv4Status
 

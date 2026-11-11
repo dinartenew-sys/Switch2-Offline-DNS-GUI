@@ -88,6 +88,16 @@ class DualNetworkRouteTests(unittest.TestCase):
     def test_unreadable_family_without_routes_is_unknown(self):
         self.assertEqual(_dual_network_routes(set(), "USB Ethernet", ["IPv6"])[0], "unknown")
 
+    def test_allowed_ipv4_route_with_unreadable_ipv6_is_unknown(self):
+        # Finding 2: an unread family could hold a route on the offline adapter.
+        self.assertEqual(_dual_network_routes({"IPv4 on WiFi"}, "USB Ethernet", ["IPv6"])[0], "unknown")
+
+    def test_allowed_ipv6_route_with_unreadable_ipv4_is_unknown(self):
+        self.assertEqual(_dual_network_routes({"IPv6 on WiFi"}, "USB Ethernet", ["IPv4"])[0], "unknown")
+
+    def test_route_on_the_offline_adapter_still_fails_when_a_family_is_unreadable(self):
+        self.assertEqual(_dual_network_routes({"IPv4 on USB Ethernet"}, "USB Ethernet", ["IPv6"])[0], "fail")
+
 
 class FirewallScopeTests(unittest.TestCase):
     def test_unscoped_rules_pass_in_direct_cable_mode(self):

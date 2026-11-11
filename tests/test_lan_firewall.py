@@ -17,6 +17,7 @@ import switch2_firewall  # noqa: E402
 from switch2_firewall import run_firewall  # noqa: E402
 from switch2_helper import run_helper  # noqa: E402
 from switch2_lan import list_lan_adapters, run_lan  # noqa: E402
+from support import run_ps_functions  # noqa: E402
 
 WINDOWS = os.name == "nt"
 ADAPTER_ID = "243E8649-DD75-47EB-9DDE-43F543302F3F"
@@ -28,72 +29,88 @@ def helper_result(returncode, stderr=""):
 
 
 class LanTests(unittest.TestCase):
-    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
-    def test_restore_conflict_runs_cleanup_then_retries_restore(self):
-        results = [helper_result(36), helper_result(0), helper_result(0)]
+    def setUp(self):
+        # Restore clears the Windows DNS cache afterwards; never run the real ipconfig here.
+        patcher = mock.patch("switch2_lan.subprocess.run")
+        self.flush = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_restore(self, codes, stderr=""):
+        results = [helper_result(code, stderr) for code in codes]
         actions = []
 
         def fake_helper(script, *args, **kwargs):
             actions.append(args[1])
             return results.pop(0)
 
+        messages = []
         with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
-            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
+            outcome = run_lan("restore", ADAPTER_ID, messages.append)
+        return outcome, actions, messages
 
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_leftover_profile_address_is_removed_then_restore_retried(self):
+        outcome, actions, _ = self.run_restore([44, 0, 0])
         self.assertEqual(outcome, "ready")
         self.assertEqual(actions, ["restore", "cleanup", "restore"])
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
-    def test_restore_conflict_stops_when_cleanup_fails(self):
-        results = [helper_result(36), helper_result(36)]
-        actions = []
-
-        def fake_helper(script, *args, **kwargs):
-            actions.append(args[1])
-            return results.pop(0)
-
-        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
-            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
-
+    def test_unsupported_configuration_never_invokes_cleanup(self):
+        # Finding 1: exit 36 covers every restore failure, so it must never trigger cleanup.
+        detail = "An additional or advanced IPv4 address is configured."
+        outcome, actions, messages = self.run_restore([36], detail)
         self.assertEqual(outcome, "failed")
-        self.assertEqual(actions, ["restore", "cleanup"])
+        self.assertEqual(actions, ["restore"])
+        self.assertIn(detail, messages)
+        self.assertIn("backup is still available", " ".join(messages))
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
-    def test_restore_conflict_is_retried_only_once(self):
-        results = [helper_result(36), helper_result(0), helper_result(36)]
-        actions = []
+    def test_recovery_stops_when_cleanup_refuses(self):
+        outcome, actions, messages = self.run_restore([44, 45])
+        self.assertEqual(outcome, "failed")
+        self.assertEqual(actions, ["restore", "cleanup"])
+        self.assertIn("nothing was removed", messages[-1])
 
-        def fake_helper(script, *args, **kwargs):
-            actions.append(args[1])
-            return results.pop(0)
-
-        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
-            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
-
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_recovery_is_retried_only_once(self):
+        outcome, actions, _ = self.run_restore([44, 0, 44])
         self.assertEqual(outcome, "failed")
         self.assertEqual(actions, ["restore", "cleanup", "restore"])
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
     def test_restore_is_ready_when_only_the_router_address_is_missing(self):
         for code in (50, 51, 52):
-            with self.subTest(code=code), \
-                    mock.patch("switch2_lan.run_helper", return_value=helper_result(code)):
+            with self.subTest(code=code),                     mock.patch("switch2_lan.run_helper", return_value=helper_result(code)):
                 self.assertEqual(run_lan("restore", ADAPTER_ID, lambda line: None), "ready")
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
-    def test_restore_is_retried_when_cleanup_only_lacks_a_router_address(self):
-        results = [helper_result(36), helper_result(52), helper_result(0)]
-        actions = []
-
-        def fake_helper(script, *args, **kwargs):
-            actions.append(args[1])
-            return results.pop(0)
-
-        with mock.patch("switch2_lan.run_helper", side_effect=fake_helper):
-            outcome = run_lan("restore", ADAPTER_ID, lambda line: None)
-
+    def test_restore_clears_the_dns_cache_once_confirmed(self):
+        outcome, _, messages = self.run_restore([0])
         self.assertEqual(outcome, "ready")
-        self.assertEqual(actions, ["restore", "cleanup", "restore"])
+        self.assertEqual(self.flush.call_args.args[0][1:], ["/flushdns"])
+        self.assertIn("Cleared the Windows DNS cache (PC-wide).", messages)
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_dns_cache_failure_is_separate_from_a_successful_restore(self):
+        import subprocess
+        for error in (subprocess.TimeoutExpired("ipconfig", 10), subprocess.CalledProcessError(1, "ipconfig")):
+            with self.subTest(error=type(error).__name__):
+                self.flush.side_effect = error
+                outcome, _, messages = self.run_restore([0])
+                self.assertEqual(outcome, "ready")
+                self.assertIn("Restored the adapter's previous IPv4 settings.", messages)
+                self.assertTrue(any("Could not clear the Windows DNS cache" in line for line in messages))
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_failed_restore_leaves_the_dns_cache_alone(self):
+        self.run_restore([36])
+        self.flush.assert_not_called()
+
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_apply_does_not_clear_the_dns_cache(self):
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(0)):
+            run_lan("apply", ADAPTER_ID, lambda line: None)
+        self.flush.assert_not_called()
 
     @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
     def test_renew_request_still_reports_a_failed_renewal(self):
@@ -182,6 +199,44 @@ class LanTests(unittest.TestCase):
         with mock.patch("switch2_lan.run_helper", return_value=helper_result(42)):
             self.assertEqual(run_lan("apply", ADAPTER_ID, messages.append), "failed")
         self.assertIn("carries your internet connection", messages[-1])
+
+
+@unittest.skipUnless(WINDOWS, "PowerShell is Windows-only")
+class LanHelperRecoveryTests(unittest.TestCase):
+    """Test-ToolkitAddressConflict from switch2_lan.ps1, with fake Windows reads."""
+
+    SCRIPT = Path(__file__).resolve().parent.parent / "switch2_lan.ps1"
+
+    def conflict(self, dhcp, entries):
+        rows = "".join(
+            f"[pscustomobject]@{{ Store = 'ActiveStore'; Address = [pscustomobject]@{{ IPAddress = '{ip}'; "
+            f"PrefixLength = {prefix} }} }},"
+            for ip, prefix in entries
+        ).rstrip(",")
+        body = (
+            "$targetIp = '192.168.77.1'; $TargetPrefix = 24\n"
+            "function Get-SelectedIpSnapshot($Index) { $properties = [pscustomobject]@{}; "
+            "$properties | Add-Member ScriptMethod GetIPv4Properties { [pscustomobject]@{ IsDhcpEnabled = "
+            f"${str(dhcp).lower()} }} }}; [pscustomobject]@{{ Properties = $properties }} }}\n"
+            f"function Get-ManualIPv4Entries($Index) {{ @({rows}) }}\n"
+            "Test-ToolkitAddressConflict 7"
+        )
+        return run_ps_functions(self.SCRIPT, ["Test-ToolkitAddressConflict"], body)
+
+    def test_leftover_profile_address_with_dhcp_on_is_recoverable(self):
+        self.assertEqual(self.conflict(True, [("192.168.77.1", 24)]), "True")
+
+    def test_any_other_manual_address_is_not_recoverable(self):
+        self.assertEqual(self.conflict(True, [("192.168.77.1", 24), ("10.1.2.3", 8)]), "False")
+
+    def test_static_profile_still_in_force_is_not_recoverable(self):
+        self.assertEqual(self.conflict(False, [("192.168.77.1", 24)]), "False")
+
+    def test_no_manual_address_is_not_recoverable(self):
+        self.assertEqual(self.conflict(True, []), "False")
+
+    def test_profile_address_with_another_prefix_is_not_recoverable(self):
+        self.assertEqual(self.conflict(True, [("192.168.77.1", 16)]), "False")
 
 
 class FirewallTests(unittest.TestCase):

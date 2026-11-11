@@ -868,10 +868,23 @@ class SwitchGui:
             self.refresh_renew_buttons()
             return
         if state and state.ready:
+            dns = ", ".join(state.dns_servers[:2])
             if not watch.is_set():
                 self.log(f"Router IPv4 ready on {state.adapter_name} ({state.ip}, gateway {state.gateway}).")
+                if dns:
+                    self.log(f"Windows lists DNS {dns} for {state.adapter_name}. This reads the settings; "
+                             "it is not a lookup test.")
+                    self.log("If one website still will not load in your browser while others do, "
+                             "restart the browser: Windows networking is restored.")
+                else:
+                    self.log(f"{state.adapter_name} has no DNS server listed yet, so names may not resolve. "
+                             "Check that the router hands out DNS, then click Refresh.")
                 watch.set()
-            self.show_router_status(f"Router IPv4 ready   •   Gateway {state.gateway}", ACCENT)
+            if dns:
+                self.show_router_status(f"Router IPv4 ready   •   Gateway {state.gateway}   •   DNS {dns}", ACCENT)
+            else:
+                self.show_router_status(f"Router IPv4 ready   •   Gateway {state.gateway}   •   No DNS server yet",
+                                        AMBER)
         elif watch.is_set():
             self.show_router_status("Router IPv4 unavailable. Check the Ethernet link and click Refresh.", AMBER)
         else:
@@ -1218,8 +1231,11 @@ class SwitchGui:
         elif operation == "isolation":
             state, detail = result or ("unknown", "The isolation check did not run.")
             if self.responders is not None and not self.closing:
-                if state == "fail":
-                    self.log(f"Isolation check failed: {detail} Stopping the server.")
+                # The same confirmed-pass rule as startup: a check that cannot confirm
+                # isolation (unknown, warn, or a failed read) stops the server too.
+                if state != "pass":
+                    reason = "failed" if state == "fail" else "could not confirm isolation"
+                    self.log(f"Isolation check {reason}: {detail} Stopping the server.")
                     self.stop()
                 else:
                     self.schedule_isolation_check()
