@@ -4,6 +4,16 @@ rem Needs Python 3 with PyInstaller and ruff:  python -m pip install pyinstaller
 rem Also needs PSScriptAnalyzer:  Install-Module PSScriptAnalyzer -Scope CurrentUser
 setlocal
 cd /d "%~dp0"
+rem A running copy of the app locks the exe, so PyInstaller could not replace it and the
+rem old build would stay in dist. Opening it for append (without writing) fails while it
+rem is locked, so stop here before anything is built or stamped.
+if exist "dist\Switch2_Offline_DNS_GUI.exe" (
+    2>nul (>>"dist\Switch2_Offline_DNS_GUI.exe" (call )) || (
+        echo The app is open, so Windows has dist\Switch2_Offline_DNS_GUI.exe locked.
+        echo Close the app completely, then run build_exe.bat again. Nothing was built.
+        exit /b 1
+    )
+)
 python -m ruff check --select E9,F . || (echo Python lint failed - not building. & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_ps1.ps1 || (echo PowerShell lint failed - not building. & exit /b 1)
 python -m unittest discover -s tests || (echo Tests failed - not building. & exit /b 1)
@@ -29,4 +39,8 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --add-data "%~dp0switch2_firewall.ps1;." ^
     --add-data "%~dp0switch2_lan.ps1;." ^
     --add-data "%~dp0README.txt;." ^
-    Switch2_Offline_DNS_GUI.pyw
+    Switch2_Offline_DNS_GUI.pyw || (
+        echo PyInstaller failed, so dist\Switch2_Offline_DNS_GUI.exe was NOT updated.
+        exit /b 1
+    )
+echo Built dist\Switch2_Offline_DNS_GUI.exe - build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%).
