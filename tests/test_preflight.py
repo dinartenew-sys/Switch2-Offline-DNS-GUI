@@ -2,17 +2,22 @@
 
 Run from the app folder:  python -m unittest discover -s tests
 """
+import ctypes
+import os
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import switch2_netapi  # noqa: E402
 from switch2_preflight import (  # noqa: E402
-    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _isolation, _target_route,
+    _direct_cable_routes, _dual_network_routes, _ethernet, _firewall, _firewall_rule, _isolation, _target_route,
+    check_target_route, read_firewall_rules,
 )
 
 HOST, SWITCH = "192.168.77.1", "192.168.77.2"
+WINDOWS = os.name == "nt"
 
 
 def _adapter(ip, prefix, *, name="Ethernet", status="Up", kind="Ethernet", state="Preferred"):
@@ -117,6 +122,74 @@ class FirewallScopeTests(unittest.TestCase):
         state, detail, _ = _firewall(SCOPED, HOST, SWITCH, "USB Ethernet")
         self.assertEqual(state, "pass")
         self.assertIn("on USB Ethernet only", detail)
+
+
+STORED_DNS_RULE = ("v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|LPort=53|LA4=192.168.77.1|RA4=192.168.77.2|"
+                   "Name=Switch2 Offline DNS Local Only|Desc=Allows the Switch 2 in|EmbedCtxt=Switch2 Offline DNS GUI|")
+STORED_HTTP_RULE = STORED_DNS_RULE.replace("Protocol=17|LPort=53", "Protocol=6|LPort=80")
+USB_GUID = "{4C2F0D50-2EE1-4C2C-9C9E-0409E24E1AD4}"
+
+
+class FirewallStoreTests(unittest.TestCase):
+    """The persistent store's rule strings read like the rows Get-NetFirewallRule gave."""
+
+    def test_the_app_rules_as_windows_stores_them_pass(self):
+        row = _firewall_rule("Switch2OfflineDnsGui-53Udp", STORED_DNS_RULE)
+        self.assertEqual(row, {"name": "Switch2OfflineDnsGui-53Udp", "group": "Switch2 Offline DNS GUI",
+                               "enabled": "True", "direction": "Inbound", "action": "Allow", "protocol": "17",
+                               "port": "53", "local": [HOST], "remote": [SWITCH], "interface": ["Any"]})
+        rows = [row, _firewall_rule("Switch2OfflineDnsGui-80Tcp", STORED_HTTP_RULE)]
+        self.assertEqual(_firewall(rows, HOST, SWITCH)[0], "pass")
+        self.assertEqual(_firewall(rows, HOST, SWITCH, "USB Ethernet")[0], "warn")
+
+    def test_unrestricted_scopes_read_any_and_the_other_states_are_told_apart(self):
+        row = _firewall_rule("x", "v2.33|Action=Block|Active=FALSE|Dir=Out|Name=x|")
+        self.assertEqual((row["enabled"], row["direction"], row["action"], row["group"]),
+                         ("False", "Outbound", "Block", None))
+        self.assertEqual((row["protocol"], row["port"], row["local"], row["remote"], row["interface"]),
+                         ("Any", "Any", ["Any"], ["Any"], ["Any"]))
+
+    def test_interface_guids_become_adapter_names_and_unknown_ones_stay_as_they_are(self):
+        names = {USB_GUID: "USB Ethernet"}
+        stored = STORED_DNS_RULE.replace("|Name=", f"|IF={USB_GUID}|IF={{00000000-0000-0000-0000-000000000009}}|Name=")
+        row = _firewall_rule("x", stored, names.get)
+        self.assertEqual(row["interface"], ["USB Ethernet", "00000000-0000-0000-0000-000000000009"])
+        scoped = [_firewall_rule("Switch2OfflineDnsGui-53Udp", STORED_DNS_RULE.replace("|Name=", f"|IF={USB_GUID}|Name="),
+                                 names.get),
+                  _firewall_rule("Switch2OfflineDnsGui-80Tcp", STORED_HTTP_RULE.replace("|Name=", f"|IF={USB_GUID}|Name="),
+                                 names.get)]
+        self.assertEqual(_firewall(scoped, HOST, SWITCH, "USB Ethernet")[0], "pass")
+
+    def test_several_ports_or_addresses_are_all_listed_so_a_widened_rule_cannot_pass(self):
+        stored = STORED_DNS_RULE.replace("LPort=53|LA4=192.168.77.1|RA4=192.168.77.2",
+                                         "LPort=53|LPort=5353|LA4=192.168.77.1|LA6=fe80::1|RA4=LocalSubnet|RA6=LocalSubnet")
+        row = _firewall_rule("Switch2OfflineDnsGui-53Udp", stored)
+        self.assertEqual((row["port"], row["local"], row["remote"]),
+                         ("53 5353", [HOST, "fe80::1"], ["LocalSubnet", "LocalSubnet"]))
+        state, detail, _present = _firewall([row, _firewall_rule("Switch2OfflineDnsGui-80Tcp", STORED_HTTP_RULE)],
+                                            HOST, SWITCH)
+        self.assertEqual(state, "warn")
+        self.assertIn("scope changed: UDP 53", detail)
+
+
+@unittest.skipUnless(WINDOWS, "reads this PC's networking")
+class WindowsReadTests(unittest.TestCase):
+    """Read-only reads of this PC: nothing is changed, and only loopback is looked up."""
+
+    def test_structures_have_the_sizes_the_windows_sdk_defines(self):
+        for structure, size in switch2_netapi.EXPECTED_SIZES.items():
+            self.assertEqual(ctypes.sizeof(structure), size, structure.__name__)
+
+    def test_a_rule_that_is_not_installed_is_simply_not_listed(self):
+        self.assertEqual(read_firewall_rules(("Switch2OfflineDnsGui-NoSuchRule",)), [])
+
+    def test_loopback_is_reached_directly_on_the_loopback_interface(self):
+        route = switch2_netapi.best_route("127.0.0.1")
+        self.assertEqual((route["source_ip"], route["next_hop"]), ("127.0.0.1", "0.0.0.0"))
+        loopback = [row for row in switch2_netapi.ipv4_addresses() if row["ip"] == "127.0.0.1"]
+        self.assertEqual(len(loopback), 1)
+        self.assertEqual((loopback[0]["prefix"], loopback[0]["index"]), (8, route["index"]))
+        self.assertEqual(check_target_route("127.0.0.1", 8, "127.0.0.1")[::2], ("pass", route["index"]))
 
 
 class IsolationTests(unittest.TestCase):

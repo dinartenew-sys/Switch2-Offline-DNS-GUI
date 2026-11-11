@@ -45,8 +45,14 @@ if not exist build mkdir build
 rem The manifest lets the exe detect a missing or mismatched helper at start-up.
 python switch2_resources.py build\resources.json || (echo A required file is missing - not building. & exit /b 1)
 echo Build %BUILD_COMMIT%%BUILD_DIRTY% (%BUILD_DATE%)
+rem The app never uses TLS or these compressors, so OpenSSL (7 MB of DLLs) and the
+rem bz2, lzma and zstd modules stay out: less to unpack at every one-file launch.
+rem hashlib falls back to Python's own SHA-256 when _hashlib is absent.
 python -m PyInstaller --noconfirm --clean --%MODE% --windowed ^
     --optimize 2 ^
+    --exclude-module _ssl --exclude-module ssl --exclude-module _hashlib ^
+    --exclude-module _bz2 --exclude-module bz2 --exclude-module _lzma --exclude-module lzma ^
+    --exclude-module _zstd --exclude-module compression.zstd ^
     --name %NAME% ^
     --icon "%~dp0app_icon.ico" ^
     --add-data "%~dp0app_icon.ico;." ^

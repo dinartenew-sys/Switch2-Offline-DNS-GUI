@@ -67,6 +67,10 @@ class BuildScriptTests(unittest.TestCase):
         self.assertLess(self.script.index('>>"%EXE%"'), self.script.index("python -m unittest"))
 
 
+    def test_openssl_and_the_unused_compressors_stay_out_of_the_exe(self):
+        for module in ("_ssl", "ssl", "_hashlib", "_bz2", "bz2", "_lzma", "lzma", "_zstd", "compression.zstd"):
+            self.assertIn(f"--exclude-module {module}", self.script)
+
     def test_the_exe_is_named_after_the_app_version(self):
         from switch2_build import APP_VERSION, EXE_NAME
 
