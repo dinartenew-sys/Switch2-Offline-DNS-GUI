@@ -204,7 +204,7 @@ class MainWindowTests(unittest.TestCase):
         self.gui.test()
         self.wait_until_idle()
         self.assertEqual(self.gui.check_status["text"], "PC self-test passed")
-        self.wait_until(lambda: "Wired test confirmed" in self.gui.log_view.get("1.0", "end"))
+        self.wait_until(lambda: "Connection test confirmed" in self.gui.log_view.get("1.0", "end"))
 
         self.gui.stop()
         self.wait_until_idle()

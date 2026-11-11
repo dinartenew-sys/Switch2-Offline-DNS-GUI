@@ -275,8 +275,8 @@ class SwitchGui:
 
         # Blocked DNS queries seen from the Switch 2 this session, grouped by
         # (hostname, qtype) with a running count and last-seen time, and the
-        # DNS/HTTP timestamps of the Switch's own wired test (for the "Wired
-        # test confirmed" log line) - both reset at the start of each server run.
+        # DNS/HTTP timestamps of the Switch's own connection test (for the
+        # "Connection test confirmed" log line) - both reset at the start of each server run.
         self.blocked_dns = {}
         self.wired_test_times = {}
         self.log_line_count = 0
@@ -336,7 +336,7 @@ class SwitchGui:
         label(header, "Switch 2 Offline Toolkit", bg=BG, size=18, weight="bold").grid(
             row=0, column=0, sticky="w"
         )
-        label(header, "Local DNS and HTTP responder for the Switch 2 wired connection test, "
+        label(header, "Local DNS and HTTP responder for the Switch 2 connection test, "
               "with a manual CivSwitch JS sender.", bg=BG, fg=MUTED, size=9).grid(row=1, column=0, sticky="w")
         chip = tk.Frame(header, bg=CHIP_BG, padx=12, pady=6)
         chip.grid(row=0, column=1, rowspan=2, sticky="e")
@@ -765,7 +765,7 @@ class SwitchGui:
         if self.responders is None:
             return "Next (3 of 5): click Run full sequence (firewall rules, server, PC self-test)."
         if len(self.wired_test_times) < 2:
-            return "Next (4 of 5): run the wired connection test on the Switch 2."
+            return "Next (4 of 5): run the internet connection test on the Switch 2."
         return ("Next (5 of 5): optionally send a payload you have reviewed. When finished, stop the server "
                 "and Restore previous settings (it removes the firewall rules too).")
 
@@ -1064,7 +1064,7 @@ class SwitchGui:
         for stamp, line in lines[hidden:]:
             view.insert("end", f"{stamp}  ", "time")
             tag = "console" if line.startswith(
-                (f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:", "Wired test confirmed")
+                (f"DNS  {self.switch_ip}:", f"HTTP {self.switch_ip}:", "Connection test confirmed")
             ) else next((name for prefix, name in LINK_LINE_TAGS if line.startswith(prefix)), ())
             view.insert("end", f"{line}\n", tag)
             self.log_line_count += 1
@@ -1465,7 +1465,7 @@ class SwitchGui:
         self.wired_test_times[protocol] = stamp
         if len(self.wired_test_times) == 2:
             self.log(
-                f"Wired test confirmed — DNS request at {self.wired_test_times['dns']}, "
+                f"Connection test confirmed — DNS request at {self.wired_test_times['dns']}, "
                 f"HTTP reply at {self.wired_test_times['http']}."
             )
 
