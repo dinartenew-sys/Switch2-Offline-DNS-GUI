@@ -441,6 +441,7 @@ class SwitchGui:
             prefix=self.prefix,
             dual_network=dual_network,
             firewall_interface=self.offline_adapter_name() if dual_network else None,
+            dns_port=self.dns_port, http_port=self.http_port,
         )
 
     def offline_session_check(self, dual_network):
@@ -1087,12 +1088,13 @@ class SwitchGui:
         read_at = monotonic()
         firewall_interface = self.offline_adapter_name() if self.dual_network else None
         dual_network = self.dual_network
+        ports = self.dns_port, self.http_port
 
         def check():
             rows = run_preflight(
                 self.host, self.switch_ip, adapter_id=adapter_id, prefix=self.prefix,
                 dual_network=dual_network,
-                firewall_interface=firewall_interface,
+                firewall_interface=firewall_interface, dns_port=ports[0], http_port=ports[1],
                 on_ipv4=lambda state: self.events.put(("ipv4", (generation, read_at, state))),
                 on_firewall=lambda present: self.events.put(("firewall_state", present)),
             )
@@ -1501,8 +1503,10 @@ class SwitchGui:
                 return
         self.firewall_action = action
         self.firewall_status.configure(text="Waiting for Windows…", fg=AMBER)
+        ports = self.dns_port, self.http_port
         self.work("firewall", lambda: run_firewall(
-            action, self.log, interface_alias=interface_alias, local_ip=self.host, remote_ip=self.switch_ip))
+            action, self.log, interface_alias=interface_alias, local_ip=self.host, remote_ip=self.switch_ip,
+            dns_port=ports[0], http_port=ports[1]))
 
     def finish(self, operation, result):
         self.pending.discard(operation)

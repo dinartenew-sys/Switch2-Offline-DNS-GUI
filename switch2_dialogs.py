@@ -332,10 +332,10 @@ class AdvancedSettingsDialog:
         field(ports_row, 0, "DNS port (UDP)", self.dns_var, 10, entry_state)
         field(ports_row, 1, "HTTP port (TCP)", self.http_var, 10, entry_state, last=True)
         label(
-            panel, "⚠  The firewall rules stay fixed to UDP 53 and TCP 80, so other ports can block "
-            "the console unless you manage your own rule."
+            panel, "The firewall rules open these ports. The Switch 2 itself always uses DNS 53 and "
+            "HTTP 80, so other ports are for testing on this PC."
             + ("" if can_edit else " Stop the server to change ports."),
-            bg=BG, fg=AMBER, size=9, wraplength=560
+            bg=BG, fg=MUTED, size=9, wraplength=560
         ).pack(anchor="w", pady=(6, 0))
 
         section("Responder")
@@ -491,6 +491,11 @@ class AdvancedSettingsDialog:
             if ports[0] == ports[1]:
                 self.feedback.configure(text="DNS and HTTP ports must be different.")
                 return
+            if ports != (self.gui.dns_port, self.gui.http_port) and self.gui.firewall_rules_active is not False:
+                # Installed rules open the old ports; changing ports under them would leave a mismatch.
+                self.feedback.configure(text="Remove the firewall rules first, then change the ports and add "
+                                             "the rules again.")
+                return
         if profile != self.saved_profile:
             if profile != self.running_profile:
                 blocker = self.profile_change_blocker()
@@ -516,10 +521,8 @@ class AdvancedSettingsDialog:
             self.gui.dns_port = dns_port
             self.gui.http_port = http_port
             if changed_ports:
-                self.gui.log(
-                    f"Listener ports changed to UDP {dns_port} / TCP {http_port}. "
-                    "The GUI firewall rule is still fixed to UDP 53 / TCP 80."
-                )
+                self.gui.log(f"Listener ports changed to UDP {dns_port} / TCP {http_port}. Add firewall rules "
+                             "opens these ports.")
             self.gui.refresh_port_labels()
         self.gui.recognize_switch1 = self.switch1_var.get()
         self.gui.diagnostic_enabled = self.diagnostics_var.get()

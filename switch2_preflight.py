@@ -452,12 +452,15 @@ def check_isolation(host=None):
 
 
 
-def _firewall(rules, host, switch_ip, interface_alias=None):
-    """interface_alias (dual-network mode) requires each rule to be tied to that adapter."""
+def _firewall(rules, host, switch_ip, interface_alias=None, dns_port=53, http_port=80):
+    """interface_alias (dual-network mode) requires each rule to be tied to that adapter.
+
+    The rules must open the listener ports in use; the names stay fixed whatever the ports.
+    """
     by_name = {rule["name"]: rule for rule in rules}
     expected = (
-        ("Switch2OfflineDnsGui-53Udp", "53", ("UDP", "17")),
-        ("Switch2OfflineDnsGui-80Tcp", "80", ("TCP", "6")),
+        ("Switch2OfflineDnsGui-53Udp", str(dns_port), ("UDP", "17")),
+        ("Switch2OfflineDnsGui-80Tcp", str(http_port), ("TCP", "6")),
     )
     missing = []
     changed = []
@@ -596,6 +599,8 @@ def run_preflight(
     on_firewall: Callable[[frozenset], None] | None = None,
     dual_network: bool = False,
     firewall_interface: str | None = None,
+    dns_port: int = 53,
+    http_port: int = 80,
 ) -> tuple[tuple[str, str, str], ...]:
     """Return (name, status, detail) rows without elevating or changing settings.
 
@@ -619,7 +624,8 @@ def run_preflight(
     def read_firewall():
         nonlocal firewall
         try:
-            firewall = _firewall(_read_json(FIREWALL_SCRIPT), host, switch_ip, firewall_interface)
+            firewall = _firewall(_read_json(FIREWALL_SCRIPT), host, switch_ip, firewall_interface,
+                                 dns_port, http_port)
         except read_errors:
             pass
 

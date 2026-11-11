@@ -100,6 +100,12 @@ class DualNetworkRouteTests(unittest.TestCase):
 
 
 class FirewallScopeTests(unittest.TestCase):
+    def test_rules_must_open_the_listener_ports_in_use(self):
+        self.assertEqual(_firewall(RULES, HOST, SWITCH, dns_port=53, http_port=80)[0], "pass")
+        state, detail, _present = _firewall(RULES, HOST, SWITCH, dns_port=5353, http_port=8080)
+        self.assertEqual(state, "warn")
+        self.assertIn("UDP 5353", detail)
+
     def test_unscoped_rules_pass_in_direct_cable_mode(self):
         self.assertEqual(_firewall(RULES, HOST, SWITCH)[0], "pass")
 

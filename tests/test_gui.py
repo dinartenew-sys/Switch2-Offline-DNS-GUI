@@ -93,13 +93,15 @@ class MainWindowTests(unittest.TestCase):
 
         self.firewall_calls = []
 
-        def fake_firewall(action, log, interface_alias=None, local_ip=None, remote_ip=None):
+        def fake_firewall(action, log, interface_alias=None, local_ip=None, remote_ip=None, **ports):
+            self.firewall_ports.append(ports)
             self.firewall_calls.append((action, interface_alias))
             self.firewall_scopes.append((local_ip, remote_ip))
             self.hold_firewall.wait(10)
             return True
 
         self.firewall_scopes = []
+        self.firewall_ports = []
         # Never read or write the real ~/.switch2_prefs.json from a test.
         import switch2_config
         prefs_folder = tempfile.TemporaryDirectory()
@@ -793,6 +795,28 @@ class MainWindowTests(unittest.TestCase):
         self.assertIn("Remove the firewall rules first", dialog.feedback["text"])
         self.assertFalse(self.prefs_file.exists())
         dialog.dismiss()
+
+    def test_firewall_rules_open_the_configured_listener_ports(self):
+        self.gui.firewall_rules_active = False
+        dialog = self.open_advanced()
+        dialog.dns_var.set("5353")
+        dialog.http_var.set("8080")
+        dialog.apply()
+        self.gui.firewall("add")
+        self.wait_until_idle()
+        self.assertEqual(self.firewall_ports, [{"dns_port": 5353, "http_port": 8080}])
+
+    def test_ports_cannot_change_under_installed_firewall_rules(self):
+        for active in (True, None):
+            with self.subTest(active=active):
+                self.gui.firewall_rules_active = active
+                ports = (self.gui.dns_port, self.gui.http_port)
+                dialog = self.open_advanced()
+                dialog.dns_var.set("5353")
+                dialog.apply()
+                self.assertIn("Remove the firewall rules first", dialog.feedback["text"])
+                self.assertEqual((self.gui.dns_port, self.gui.http_port), ports)
+                dialog.dismiss()
 
     def test_a_refused_apply_changes_no_other_setting(self):
         dialog = self.open_advanced()

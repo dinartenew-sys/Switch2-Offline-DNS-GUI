@@ -19,14 +19,16 @@ ERRORS = {
 
 
 def run_firewall(action: str, log: Callable[[str], None], *, interface_alias: str | None = None,
-                 local_ip: str | None = None, remote_ip: str | None = None) -> bool:
+                 local_ip: str | None = None, remote_ip: str | None = None,
+                 dns_port: int = 53, http_port: int = 80) -> bool:
     """Add or remove only the GUI-managed rules, returning whether it succeeded.
 
     interface_alias ties new rules to one adapter (dual-network mode), so the
     listeners are never reachable through the internet-connected adapter.
     local_ip/remote_ip are the LAN profile's PC and Switch addresses the new rules
     allow; when omitted the helper uses the historical 192.168.77.1 / 192.168.77.2.
-    Remove works by rule name, so it needs neither.
+    dns_port/http_port are the listener ports the rules open. Remove works by rule
+    name, so it needs none of these.
     """
     if action not in {"add", "remove"}:
         raise ValueError(f"Unsupported firewall action: {action}")
@@ -45,16 +47,16 @@ def run_firewall(action: str, log: Callable[[str], None], *, interface_alias: st
                 arguments += ["-RemoteAddress", remote_ip]
             if interface_alias:
                 arguments += ["-InterfaceAlias", interface_alias]
+            arguments += ["-DnsPort", str(int(dns_port)), "-HttpPort", str(int(http_port))]
         result = run_helper(__file__, *arguments, encoding=None)
     except OSError as error:
         log(f"Could not start the firewall helper: {error}")
         return False
 
     if result.returncode == 0:
-        if action == "add" and interface_alias:
-            log(f"GUI firewall rules installed (UDP 53, TCP 80) on {interface_alias} only.")
-        elif action == "add":
-            log("GUI firewall rules installed (UDP 53, TCP 80).")
+        if action == "add":
+            where = f" on {interface_alias} only" if interface_alias else ""
+            log(f"GUI firewall rules installed (UDP {dns_port}, TCP {http_port}){where}.")
         else:
             log("GUI firewall rules removed.")
         return True

@@ -259,6 +259,16 @@ class AdapterHelperGuidTests(unittest.TestCase):
 
 
 class FirewallTests(unittest.TestCase):
+    @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")
+    def test_add_opens_the_configured_listener_ports(self):
+        messages = []
+        with mock.patch("switch2_firewall.run_helper", return_value=helper_result(0)) as helper:
+            self.assertTrue(run_firewall("add", messages.append, dns_port=5353, http_port=8080))
+        args = helper.call_args.args[1:]
+        self.assertEqual(args[args.index("-DnsPort") + 1], "5353")
+        self.assertEqual(args[args.index("-HttpPort") + 1], "8080")
+        self.assertIn("UDP 5353, TCP 8080", messages[-1])
+
     def test_unknown_firewall_action_is_rejected(self):
         with self.assertRaises(ValueError):
             run_firewall("open", lambda line: None)
@@ -275,7 +285,8 @@ class FirewallTests(unittest.TestCase):
         with mock.patch("switch2_firewall.run_helper", side_effect=fake_helper):
             self.assertTrue(run_firewall("add", messages.append, interface_alias="USB Ethernet"))
             self.assertTrue(run_firewall("remove", messages.append, interface_alias="USB Ethernet"))
-        self.assertEqual(calls[0], ("-Action", "add", "-InterfaceAlias", "USB Ethernet"))
+        self.assertEqual(calls[0], ("-Action", "add", "-InterfaceAlias", "USB Ethernet",
+                                    "-DnsPort", "53", "-HttpPort", "80"))
         self.assertEqual(calls[1], ("-Action", "remove"))
         self.assertIn("on USB Ethernet only", messages[1])
 
@@ -290,7 +301,8 @@ class FirewallTests(unittest.TestCase):
         with mock.patch("switch2_firewall.run_helper", side_effect=fake_helper):
             self.assertTrue(run_firewall("add", lambda line: None, local_ip="10.0.0.1", remote_ip="10.0.0.2"))
             self.assertTrue(run_firewall("remove", lambda line: None, local_ip="10.0.0.1", remote_ip="10.0.0.2"))
-        self.assertEqual(calls[0], ("-Action", "add", "-LocalAddress", "10.0.0.1", "-RemoteAddress", "10.0.0.2"))
+        self.assertEqual(calls[0], ("-Action", "add", "-LocalAddress", "10.0.0.1", "-RemoteAddress", "10.0.0.2",
+                                    "-DnsPort", "53", "-HttpPort", "80"))
         self.assertEqual(calls[1], ("-Action", "remove"))
 
     @unittest.skipUnless(WINDOWS, "firewall helper is Windows-only")

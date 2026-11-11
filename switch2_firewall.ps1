@@ -14,6 +14,12 @@ param(
     [string]$LocalAddress = '192.168.77.1',
     [ValidatePattern('^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$')]
     [string]$RemoteAddress = '192.168.77.2',
+    # The listener ports set in Advanced settings; the rule names stay fixed so that
+    # Remove always finds them.
+    [ValidateRange(1, 65535)]
+    [int]$DnsPort = 53,
+    [ValidateRange(1, 65535)]
+    [int]$HttpPort = 80,
     [switch]$Elevated
 )
 
@@ -25,12 +31,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 12
 }
 
-function Update-Switch2Firewall([string]$Action, [string]$InterfaceAlias, [string]$LocalAddress, [string]$RemoteAddress) {
+function Update-Switch2Firewall([string]$Action, [string]$InterfaceAlias, [string]$LocalAddress, [string]$RemoteAddress,
+    [int]$DnsPort, [int]$HttpPort) {
     $group = 'Switch2 Offline DNS GUI'
     $store = 'PersistentStore'
     $rules = @(
-        @{ Name = 'Switch2OfflineDnsGui-53Udp'; DisplayName = 'Switch2 Offline DNS Local Only'; Protocol = 'UDP'; ProtocolNumber = '17'; Port = '53' },
-        @{ Name = 'Switch2OfflineDnsGui-80Tcp'; DisplayName = 'Switch2 Offline HTTP Local Only'; Protocol = 'TCP'; ProtocolNumber = '6'; Port = '80' }
+        @{ Name = 'Switch2OfflineDnsGui-53Udp'; DisplayName = 'Switch2 Offline DNS Local Only'; Protocol = 'UDP'; ProtocolNumber = '17'; Port = [string]$DnsPort },
+        @{ Name = 'Switch2OfflineDnsGui-80Tcp'; DisplayName = 'Switch2 Offline HTTP Local Only'; Protocol = 'TCP'; ProtocolNumber = '6'; Port = [string]$HttpPort }
     )
 
     try {
@@ -111,7 +118,7 @@ try {
     try { $ownsMutex = $mutex.WaitOne([TimeSpan]::FromSeconds(15)) }
     catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { exit 26 }
-    exit (Update-Switch2Firewall -Action $Action -InterfaceAlias $InterfaceAlias -LocalAddress $LocalAddress -RemoteAddress $RemoteAddress)
+    exit (Update-Switch2Firewall -Action $Action -InterfaceAlias $InterfaceAlias -LocalAddress $LocalAddress -RemoteAddress $RemoteAddress -DnsPort $DnsPort -HttpPort $HttpPort)
 }
 catch { exit 26 }
 finally {
