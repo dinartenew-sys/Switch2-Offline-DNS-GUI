@@ -139,6 +139,15 @@ class LanTests(unittest.TestCase):
             detail,
         ])
 
+    @unittest.skipUnless(WINDOWS, "LAN helper is Windows-only")
+    def test_each_helper_detail_line_is_logged_on_its_own(self):
+        messages = []
+        detail = "Saved settings: automatic IPv4.\r\nBefore restore: static 192.168.77.1/24.\n\nAfter restore: x.\n"
+        with mock.patch("switch2_lan.run_helper", return_value=helper_result(36, detail)):
+            run_lan("restore", ADAPTER_ID, messages.append)
+        self.assertEqual(messages[-3:], ["Saved settings: automatic IPv4.", "Before restore: static 192.168.77.1/24.",
+                                         "After restore: x."])
+
     def test_unknown_lan_action_is_rejected(self):
         with self.assertRaises(ValueError):
             run_lan("reboot", ADAPTER_ID, lambda line: None)

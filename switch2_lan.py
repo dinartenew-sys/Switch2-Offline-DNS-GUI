@@ -218,8 +218,10 @@ def run_lan(
     def report(outcome: str) -> None:
         # The outcome before the helper's detail: the LAN dialog's headline is the first line after a progress line.
         log(outcome)
-        if detail:
-            log(detail)
+        # One log entry per line, so each gets its own timestamp.
+        for line in detail.splitlines():
+            if line.strip():
+                log(line.strip())
 
     if result.returncode == 0:
         if action == "apply":
