@@ -264,24 +264,24 @@ def demo_window_handle():
     return found[0] if found else None
 
 
-def app_process_usage():
-    """CPU seconds and working set of every running Switch2_Offline_DNS_GUI process.
+def app_process_usage(name):
+    """CPU seconds and working set of every running process called `name` (the exe's stem).
 
     A one-file exe runs as two processes (the unpacker and the app); both count.
     """
     output = subprocess.run(
         ["powershell", "-NoProfile", "-Command",
-         "Get-Process Switch2_Offline_DNS_GUI | ForEach-Object { '{0} {1}' -f $_.TotalProcessorTime.TotalSeconds, "
+         f"Get-Process '{name}' | ForEach-Object {{ '{{0}} {{1}}' -f $_.TotalProcessorTime.TotalSeconds, "
          "$_.WorkingSet64 }"], capture_output=True, text=True, check=True).stdout.split()
     values = [float(value) for value in output]
     return sum(values[0::2]), sum(values[1::2]), len(values) // 2
 
 
-def idle_usage(settle=3.0, window=20.0):
+def idle_usage(name, settle=3.0, window=20.0):
     time.sleep(settle)
-    cpu_before, _, _ = app_process_usage()
+    cpu_before, _, _ = app_process_usage(name)
     time.sleep(window)
-    cpu_after, memory, processes = app_process_usage()
+    cpu_after, memory, processes = app_process_usage(name)
     return {"idle_cpu_percent_of_one_core": round((cpu_after - cpu_before) / window * 100, 2),
             "idle_working_set_mb": round(memory / 2**20, 1), "processes": processes}
 
@@ -308,7 +308,7 @@ def bench_exe(paths, runs=5):
                 time.sleep(0.005)
             window.append((time.perf_counter() - begun) * 1000)
             if not smoke[1:]:
-                idle = idle_usage()
+                idle = idle_usage(Path(path).stem)
             ctypes.windll.user32.PostMessageW(handle, 0x0010, 0, 0)  # WM_CLOSE
             process.wait(timeout=30)
             time.sleep(0.5)

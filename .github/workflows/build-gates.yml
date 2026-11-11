@@ -44,8 +44,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Switch2_Offline_DNS_GUI-${{ steps.commit.outputs.short }}
-          path: dist/Switch2_Offline_DNS_GUI.exe
+          name: Switch2_Offline_Toolkit-${{ steps.commit.outputs.short }}
+          path: dist/Switch2_Offline_Toolkit_v*.exe
           if-no-files-found: error
 
   release:
@@ -57,7 +57,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Switch2_Offline_DNS_GUI-*
+          pattern: Switch2_Offline_Toolkit-*
           merge-multiple: true
           path: dist
 
@@ -68,4 +68,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/Switch2_Offline_DNS_GUI.exe --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/Switch2_Offline_Toolkit_v*.exe --clobber

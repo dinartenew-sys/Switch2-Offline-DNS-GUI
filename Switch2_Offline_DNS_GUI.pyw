@@ -31,7 +31,7 @@ SMOKE_TEST_FLAG = "--smoke-test"
 if not {DEMO_FLAG, SMOKE_TEST_FLAG} & set(sys.argv[1:]):
     request_admin()
 
-from switch2_build import build_id
+from switch2_build import APP_VERSION, build_id
 from switch2_dialogs import (
     ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, RENEW_TEXT, TEXT,
     AdvancedSettingsDialog, LanSettingsDialog, OtherAdaptersDialog, apply_styles, button, divider,
@@ -297,7 +297,7 @@ class SwitchGui:
         self.log_path, self.log_file = self._open_session_log()
 
         mode = "[DEMO - simulated, changes nothing]" if demo else "[Admin]"
-        root.title(f"Switch 2 Offline Toolkit v4.1 {mode} - build {build_id()}")
+        root.title(f"Switch 2 Offline Toolkit v{APP_VERSION} {mode} - build {build_id()}")
         icon = Path(__file__).with_name("app_icon.ico")
         if icon.exists():
             try:
