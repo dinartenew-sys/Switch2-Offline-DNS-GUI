@@ -174,9 +174,10 @@ def apply_styles(root):
 def open_dialog(root, title, on_close):
     """Create a themed modal window with its heading; returns (window, content panel)."""
     window = tk.Toplevel(root)
+    # Built hidden; show_dialog() shows it once it is laid out, centred and styled.
+    window.withdraw()
     window.title(title)
     window.configure(bg=BG)
-    style_title_bar(window)
     window.transient(root)
     window.resizable(False, False)
     window.protocol("WM_DELETE_WINDOW", on_close)
@@ -188,13 +189,14 @@ def open_dialog(root, title, on_close):
 
 
 def show_dialog(window, root):
-    """Centre a finished dialog over the main window and make it modal."""
+    """Show a finished dialog centred over the main window, with the themed title bar, and make it modal."""
+    # Laying the hidden window out creates the frame that owns the title bar, so it is dark before it shows.
     window.update_idletasks()
-    # Now that the window exists on screen its frame can take the theme.
     style_title_bar(window)
     x = root.winfo_rootx() + max(0, (root.winfo_width() - window.winfo_reqwidth()) // 2)
     y = root.winfo_rooty() + max(0, (root.winfo_height() - window.winfo_reqheight()) // 3)
     window.geometry(f"+{x}+{y}")
+    window.deiconify()
     window.grab_set()
 
 
