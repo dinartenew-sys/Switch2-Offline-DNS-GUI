@@ -48,6 +48,7 @@ Key tech stack:
 - Use accent color (#66E0CA) sparingly for primary buttons and important status
 - Dark theme (#101722 bg, #F0F4F8 text) is the standard
 - Section headers should be bold and left-aligned
+- Panels are outlined cards (`card()` in `switch2_dialogs.py`), buttons are flat with a one-pixel outline (bold only for the primary one), and the window and dialogs get a dark title bar through `style_title_bar()`; keep new panels and buttons on those helpers so both palettes stay consistent
 - Status indicators use symbols: ✓ (success), ⚠ (warning), ✗ (error), ◯ (unknown)
 
 ### User-facing language

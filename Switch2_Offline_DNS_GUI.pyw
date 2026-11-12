@@ -34,8 +34,8 @@ if not {DEMO_FLAG, SMOKE_TEST_FLAG} & set(sys.argv[1:]):
 from switch2_build import APP_VERSION, build_id
 from switch2_dialogs import (
     ACCENT, AMBER, BG, BORDER, LOG_BG, MUTED, PANEL, RED, RENEW_TEXT, TEXT,
-    AdvancedSettingsDialog, LanSettingsDialog, OtherAdaptersDialog, apply_styles, button, divider,
-    entry, heading, label,
+    AdvancedSettingsDialog, LanSettingsDialog, OtherAdaptersDialog, apply_styles, button, card, divider,
+    entry, heading, label, style_title_bar,
 )
 from switch2_theme_enhanced import CHIP_BG, NOTICE_BG, PILL, SELECTION, TIMESTAMP
 from switch2_config import (
@@ -306,7 +306,7 @@ class SwitchGui:
             except tk.TclError:
                 pass
         root.configure(bg=BG)
-        root.geometry("1220x800")
+        root.geometry("1220x820")
         root.minsize(1080, 740)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.build()
@@ -338,48 +338,52 @@ class SwitchGui:
 
     def build(self):
         apply_styles(self.root)
-        layout = tk.Frame(self.root, bg=BG, padx=20, pady=14)
+        style_title_bar(self.root)
+        layout = tk.Frame(self.root, bg=BG, padx=16, pady=14)
         layout.pack(fill="both", expand=True)
         layout.columnconfigure(0, weight=1)
-        layout.rowconfigure(4, weight=1)
+        layout.rowconfigure(3, weight=1)
 
         header = tk.Frame(layout, bg=BG)
-        header.grid(row=0, column=0, sticky="ew")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         header.columnconfigure(0, weight=1)
-        label(header, "Switch 2 Offline Toolkit", bg=BG, size=18, weight="bold").grid(
-            row=0, column=0, sticky="w"
-        )
+        title = tk.Frame(header, bg=BG)
+        title.grid(row=0, column=0, sticky="w")
+        label(title, "Switch 2 Offline Toolkit", bg=BG, size=17, weight="bold").pack(side="left")
+        label(title, f"v{APP_VERSION}", bg=BG, fg=MUTED, size=10).pack(side="left", padx=(8, 0), pady=(5, 0))
         label(header, "Local DNS and HTTP responder for the Switch 2 connection test, "
               "with a manual CivSwitch JS sender.", bg=BG, fg=MUTED, size=9).grid(row=1, column=0, sticky="w")
-        chip = tk.Frame(header, bg=CHIP_BG, padx=12, pady=6)
+        chip = card(header, bg=CHIP_BG, padx=12, pady=6)
         chip.grid(row=0, column=1, rowspan=2, sticky="e")
-        self.status_dot = label(chip, "●", bg=CHIP_BG, fg=MUTED, size=10)
-        self.status_dot.pack(side="left", padx=(0, 6))
+        self.status_dot = label(chip, "●", bg=CHIP_BG, fg=MUTED, size=9)
+        self.status_dot.pack(side="left", padx=(0, 7))
         self.status = label(chip, "SERVER STOPPED", bg=CHIP_BG, fg=MUTED, size=9, weight="bold")
         self.status.pack(side="left")
 
-        toolbar = tk.Frame(layout, bg=PANEL, padx=12, pady=9)
-        toolbar.grid(row=1, column=0, sticky="ew", pady=(12, 0))
-        self.start_button = button(toolbar, "Start server", self.start, primary=True)
-        self.stop_button = button(toolbar, "Stop server", self.stop)
-        self.test_button = button(toolbar, "Run PC self-test", self.test)
+        toolbar = card(layout)
+        toolbar.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        controls = tk.Frame(toolbar, bg=PANEL, padx=12, pady=10)
+        controls.pack(fill="x")
+        self.start_button = button(controls, "Start server", self.start, primary=True)
+        self.stop_button = button(controls, "Stop server", self.stop)
+        self.test_button = button(controls, "Run PC self-test", self.test)
         for control in (self.start_button, self.stop_button, self.test_button):
             control.pack(side="left", padx=(0, 6))
 
-        tk.Frame(toolbar, bg=BORDER, width=1).pack(side="left", fill="y", padx=(6, 12), pady=4)
+        tk.Frame(controls, bg=BORDER, width=1).pack(side="left", fill="y", padx=(6, 12), pady=3)
 
-        self.lan_button = button(toolbar, "CIVSWITCH LAN settings…", self.open_lan_settings)
-        self.sequence_button = button(toolbar, "Run full sequence", self.run_sequence)
-        self.advanced_button = button(toolbar, "Advanced settings…", self.open_advanced_settings)
+        self.lan_button = button(controls, "CIVSWITCH LAN settings…", self.open_lan_settings)
+        self.sequence_button = button(controls, "Run full sequence", self.run_sequence)
+        self.advanced_button = button(controls, "Advanced settings…", self.open_advanced_settings)
         for control in (self.lan_button, self.sequence_button, self.advanced_button):
             control.pack(side="left", padx=(0, 6))
 
-        self.check_status = label(toolbar, "PC self-test pending", fg=MUTED, size=9)
+        self.check_status = label(controls, "PC self-test pending", fg=MUTED, size=9)
         self.check_status.pack(side="right", padx=(6, 2))
 
-        # The warning strip sits directly under the toolbar, as its footer.
-        notice = tk.Frame(layout, bg=NOTICE_BG)
-        notice.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        # The warning strip is the toolbar's footer.
+        notice = tk.Frame(toolbar, bg=NOTICE_BG)
+        notice.pack(fill="x")
         tk.Frame(notice, bg=AMBER, width=3).pack(side="left", fill="y")
         notice_text = ("DEMO MODE  -  every adapter, check, firewall and LAN result is simulated, and Send JS "
                        "goes to a local test loader. Nothing on this PC or any console is changed."
@@ -387,40 +391,41 @@ class SwitchGui:
                        "⚠  Use the PC's Ethernet only. Disconnect Wi-Fi and VPN, and keep bridging and "
                        "Internet Connection Sharing off.")
         label(notice, notice_text, bg=NOTICE_BG, fg=AMBER, size=9, weight="bold" if self.demo else "normal",
-              padx=10, pady=6).pack(side="left")
+              padx=10, pady=5).pack(side="left")
 
         self.build_injector(layout)
 
         body = tk.Frame(layout, bg=BG)
-        body.grid(row=4, column=0, sticky="nsew")
+        body.grid(row=3, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
         left = tk.Frame(body, bg=BG)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         left.columnconfigure(0, weight=1)
         left.rowconfigure(0, weight=1)
         self.build_activity(left)
         self.build_setup(body)
 
-        footer = tk.Frame(layout, bg=BG)
-        footer.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        # The guide strip: the next step to take, and the all-clear once everything is back.
+        footer = card(layout, bg=CHIP_BG, padx=12, pady=7)
+        footer.grid(row=4, column=0, sticky="ew", pady=(10, 0))
         footer.columnconfigure(0, weight=1)
-        self.cleanup_banner = label(footer, "", bg=BG, fg=ACCENT, size=9, weight="bold", wraplength=800)
-        self.cleanup_banner.grid(row=0, column=0, sticky="w")
+        self.cleanup_banner = label(footer, "", bg=CHIP_BG, fg=ACCENT, size=9, weight="bold", wraplength=800)
+        self.cleanup_banner.grid(row=0, column=0, sticky="w", pady=(0, 3))
         self.cleanup_banner.grid_remove()
-        router_row = tk.Frame(footer, bg=BG)
-        router_row.grid(row=1, column=0, sticky="ew", pady=(3, 0))
-        self.router_status = label(router_row, "", bg=BG, fg=MUTED, size=9, wraplength=760)
+        router_row = tk.Frame(footer, bg=CHIP_BG)
+        router_row.grid(row=1, column=0, sticky="ew")
+        self.router_status = label(router_row, "", bg=CHIP_BG, size=9, wraplength=760)
         self.router_status.pack(side="left")
         self.renew_button = button(router_row, RENEW_TEXT, self.renew_ipv4)
 
     def build_injector(self, layout):
         """Keep the payload injector in the same window as DNS/HTTP controls."""
         # One row, laid out with grid so the payload path is what shrinks on a narrow window.
-        frame = tk.Frame(layout, bg=PANEL, padx=14, pady=6)
-        frame.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        frame = card(layout, padx=14, pady=8)
+        frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
         frame.columnconfigure(6, weight=1)
-        heading(frame, "CivSwitch injector").grid(row=0, column=0, sticky="w", padx=(0, 14))
+        heading(frame, "CivSwitch injector").grid(row=0, column=0, sticky="w", padx=(0, 16))
         label(frame, "Switch IP", fg=MUTED, size=9).grid(row=0, column=1, padx=(0, 6))
         self.inject_ip_entry = entry(frame, self.inject_target_ip, width=14, mono=True)
         self.inject_ip_entry.grid(row=0, column=2, ipady=5, padx=(0, 10))
@@ -443,10 +448,10 @@ class SwitchGui:
         self.inject_cancel_button = button(frame, "Cancel", self.cancel_injector)
         self.inject_cancel_button.grid(row=0, column=11)
         # Why an injector action is unavailable, or what it will check first, then its status.
-        self.inject_hint = label(frame, "", fg=MUTED, size=8)
-        self.inject_hint.grid(row=1, column=1, columnspan=9, sticky="w", pady=(3, 0))
+        self.inject_hint = label(frame, "", fg=MUTED, size=9)
+        self.inject_hint.grid(row=1, column=1, columnspan=9, sticky="w", pady=(4, 0))
         self.inject_status = label(frame, "NOT CHECKED", fg=MUTED, size=9, weight="bold")
-        self.inject_status.grid(row=1, column=10, columnspan=2, sticky="e", pady=(3, 0))
+        self.inject_status.grid(row=1, column=10, columnspan=2, sticky="e", pady=(4, 0))
         for variable in (self.inject_target_ip, self.inject_target_port):
             variable.trace_add("write", self.injector_target_changed)
         self.inject_payload_path.trace_add("write", lambda *_args: self.payload_changed())
@@ -790,7 +795,7 @@ class SwitchGui:
 
     def refresh_guide(self):
         if self.router_watch is None and not self.closing:
-            self.router_status.configure(text=self.next_step(), fg=MUTED)
+            self.router_status.configure(text=self.next_step(), fg=TEXT)
 
     def open_library(self):
         if self.library_dialog is None and not self.injector_busy():
@@ -802,7 +807,7 @@ class SwitchGui:
             self.history_dialog = HistoryDialog(self.root, self)
 
     def build_activity(self, left):
-        activity = tk.Frame(left, bg=PANEL, padx=14, pady=12)
+        activity = card(left, padx=14, pady=12)
         activity.grid(row=0, column=0, sticky="nsew")
         activity.columnconfigure(0, weight=1)
         activity.rowconfigure(1, weight=1)
@@ -833,7 +838,7 @@ class SwitchGui:
         self.log_view.tag_configure("link_down", foreground=RED)
 
     def build_setup(self, body):
-        sidebar = tk.Frame(body, bg=PANEL, padx=14, pady=12, width=360)
+        sidebar = card(body, padx=14, pady=12, width=360)
         sidebar.grid(row=0, column=1, sticky="nsew")
         sidebar.pack_propagate(False)
 
@@ -843,19 +848,20 @@ class SwitchGui:
         self.setup_button = button(header, "Refresh", self.refresh_setup, small=True)
         self.setup_button.pack(side="right")
 
-        self.current_ip = label(sidebar, "Current IP   Reading…", weight="bold", size=10)
-        self.current_ip.pack(anchor="w", pady=(8, 1))
-        label(sidebar, f"Test PC {self.host}   /   Switch 2 {self.switch_ip}", fg=MUTED, size=9).pack(anchor="w")
-        ports_row = tk.Frame(sidebar, bg=PANEL)
-        ports_row.pack(fill="x")
-        self.port_info_label = label(
-            ports_row, f"DNS UDP {self.dns_port}   /   HTTP TCP {self.http_port}", fg=MUTED, size=9
-        )
-        self.port_info_label.pack(side="left")
-        self.mode_label = label(ports_row, "", fg=MUTED, size=9)
-        self.mode_label.pack(side="right")
+        facts = tk.Frame(sidebar, bg=PANEL)
+        facts.pack(fill="x", pady=(8, 0))
+        self.current_ip = label(facts, "Reading…", weight="bold", size=10)
+        self.port_info_label = label(facts, "", size=9)
+        self.mode_label = label(facts, "", size=9)
+        rows = (("Current IP", self.current_ip),
+                ("Profile", label(facts, f"PC {self.host}  ·  Switch 2 {self.switch_ip}", size=9)),
+                ("Listeners", self.port_info_label), ("Mode", self.mode_label))
+        for row, (name, value) in enumerate(rows):
+            label(facts, name, fg=MUTED, size=9, width=10).grid(row=row, column=0, sticky="w", pady=1)
+            value.grid(row=row, column=1, sticky="w", padx=(6, 0), pady=1)
+        self.refresh_port_labels()
         self.refresh_mode_label()
-        divider(sidebar).pack(fill="x", pady=(6, 0))
+        divider(sidebar).pack(fill="x", pady=(8, 0))
 
         # Packed before the rows, so on a short window the rows give way, never the buttons.
         self.build_firewall_controls(sidebar)
@@ -864,14 +870,14 @@ class SwitchGui:
         self.setup_icons = {}
         for name in SETUP_ROWS:
             row = tk.Frame(sidebar, bg=PANEL)
-            row.pack(fill="x", pady=(5, 0))
+            row.pack(fill="x", pady=(6, 0))
             line = tk.Frame(row, bg=PANEL)
             line.pack(fill="x")
             icon = label(line, SETUP_STATES["unknown"][1], fg=MUTED, size=10, width=2)
             icon.pack(side="left")
             label(line, name, weight="bold", size=10).pack(side="left")
             pill_fg, pill_bg = PILL["unknown"]
-            state = label(line, "CHECKING", fg=pill_fg, bg=pill_bg, size=8, weight="bold", padx=8, pady=1)
+            state = label(line, "CHECKING", fg=pill_fg, bg=pill_bg, size=8, weight="bold", padx=8, pady=2)
             state.pack(side="right")
             if name == "Default routes":
                 self.manage_adapters_button = button(line, "Manage…", self.open_other_adapters, small=True)
@@ -1275,10 +1281,7 @@ class SwitchGui:
             return
         self.ip_read_at = read_at
         self.lan_ipv4 = state
-        if state is None:
-            self.current_ip.configure(text="Current IP   Unavailable")
-        else:
-            self.current_ip.configure(text=f"Current IP   {state.ip or 'No IPv4 address'}")
+        self.current_ip.configure(text="Unavailable" if state is None else state.ip or "No IPv4 address")
         self.refresh_cleanup_banner()
         watch = self.router_watch
         if watch is None:
@@ -1842,10 +1845,10 @@ class SwitchGui:
     def refresh_mode_label(self):
         mode = "Dual-network" if self.dual_network else "Direct cable"
         strict = "  •  Strict offline" if self.strict_offline else ""
-        self.mode_label.configure(text=f"{mode}{strict}", fg=ACCENT if self.strict_offline else MUTED)
+        self.mode_label.configure(text=f"{mode}{strict}", fg=ACCENT if self.strict_offline else TEXT)
 
     def refresh_port_labels(self):
-        self.port_info_label.configure(text=f"DNS UDP {self.dns_port}   /   HTTP TCP {self.http_port}")
+        self.port_info_label.configure(text=f"DNS UDP {self.dns_port}  ·  HTTP TCP {self.http_port}")
 
     def open_other_adapters(self):
         if self.adapters_dialog is not None:
