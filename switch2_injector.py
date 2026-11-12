@@ -79,16 +79,22 @@ def validate_target(host, port):
     return str(address), number
 
 
+# The loader itself runs JavaScript; a .py file is sent as-is (its exact bytes), so it
+# is useful only when its contents are what the loader expects. The transfer is
+# content-agnostic and never runs the file on the PC.
+PAYLOAD_SUFFIXES = (".js", ".py")
+
+
 def load_js(path, max_bytes=MAX_PAYLOAD_BYTES):
-    """Read local UTF-8 JS; do not evaluate or execute it on the PC."""
+    """Read a local UTF-8 payload script; do not evaluate or execute it on the PC."""
     return read_js(path, max_bytes)[1]
 
 
 def read_js(path, max_bytes=MAX_PAYLOAD_BYTES):
-    """(file bytes, bytes to send) from one bounded read of a local UTF-8 JS file."""
+    """(file bytes, bytes to send) from one bounded read of a local UTF-8 payload file."""
     source = Path(path)
-    if source.suffix.lower() != ".js":
-        raise ValueError("Choose a JavaScript payload (.js).")
+    if source.suffix.lower() not in PAYLOAD_SUFFIXES:
+        raise ValueError("Choose a .js or .py payload.")
     if not source.is_file():
         raise ValueError("Payload file does not exist.")
     if source.stat().st_size > max_bytes:
@@ -102,7 +108,7 @@ def read_js(path, max_bytes=MAX_PAYLOAD_BYTES):
     try:
         code = raw.decode("utf-8-sig")
     except UnicodeError as exc:
-        raise ValueError("Payload must be UTF-8 encoded JavaScript.") from exc
+        raise ValueError("Payload must be UTF-8 encoded text.") from exc
     if not code.strip():
         raise ValueError("Payload file is empty.")
     data = code.encode("utf-8")

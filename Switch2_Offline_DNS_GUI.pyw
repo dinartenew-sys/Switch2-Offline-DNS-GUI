@@ -513,8 +513,9 @@ class SwitchGui:
 
     def browse_payload(self):
         selected = filedialog.askopenfilename(
-            parent=self.root, title="Choose a CivSwitch JavaScript payload",
-            filetypes=[("JavaScript payloads", "*.js"), ("All files", "*.*")],
+            parent=self.root, title="Choose a CivSwitch payload",
+            filetypes=[("Payload scripts", "*.js *.py"), ("JavaScript", "*.js"),
+                       ("Python", "*.py"), ("All files", "*.*")],
         )
         if selected:
             self.inject_payload_path.set(selected)
@@ -657,7 +658,7 @@ class SwitchGui:
         mismatch = self.firmware_mismatch(entry)
         if mismatch:
             lines.append(mismatch)
-        lines += ["", "CivSwitch may immediately execute this JavaScript. Only send a file you have reviewed "
+        lines += ["", "CivSwitch may immediately execute this payload. Only send a file you have reviewed "
                       "and trust. The digest identifies these bytes; it does not show they are safe. A fresh "
                       "Windows network, isolation and route check runs before transfer."]
         return "\n".join(lines)
@@ -679,7 +680,7 @@ class SwitchGui:
             return
         path = self.inject_payload_path.get().strip()
         if not path:
-            self.log("Injector: select a .js payload first.")
+            self.log("Injector: select a .js or .py payload first.")
             return
         try:
             raw, payload = read_js(path)
@@ -712,7 +713,7 @@ class SwitchGui:
             attempt.fail(message)
             self.save_attempt(attempt, "not_sent")
             return
-        if not messagebox.askyesno("Confirm JavaScript payload",
+        if not messagebox.askyesno("Confirm payload",
                                    self.payload_confirmation(identity, target, entry), parent=self.root):
             self.log("Injector: send cancelled before connection.")
             return
@@ -805,7 +806,7 @@ class SwitchGui:
         if self.pending & {"lan", "renew", "firewall", "start", "stop", "preflight"}:
             return "Waiting for Windows to finish the current request."
         if not self.inject_payload_path.get():
-            return "Send JS: choose a .js file with Browse JS or Library first."
+            return "Send JS: choose a .js or .py file with Browse JS or Library first."
         entry = find_payload(cached_library(), self.inject_payload_path.get())
         mismatch = self.firmware_mismatch(entry)
         if mismatch:
