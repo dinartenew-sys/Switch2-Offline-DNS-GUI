@@ -1,13 +1,13 @@
-# Claude Code Guide for Switch 2 Offline DNS GUI
+# Claude Code Guide for Switch 2 Offline Toolkit
 
 ## Model Preference
 Use **Haiku 5.5** as the default model for this project. It provides improved reasoning over Haiku 4.5 while maintaining fast iteration speed. Step up to Sonnet 5.5 or Fable 5.1 only for complex architectural decisions or when stuck on hard problems.
 
 ## Project Overview
-**Switch 2 Offline DNS GUI** is a Windows GUI application that allows users to:
+**Switch 2 Offline Toolkit** (repo `Switch2-Offline-DNS-GUI`, entry point `Switch2_Offline_DNS_GUI.pyw`) is a Windows GUI application that allows users to:
 - Configure offline DNS settings for Nintendo Switch 2 testing
 - Manage Ethernet adapter IPv4 settings (applying/restoring the CIVSWITCH LAN profile: 192.168.77.1/24 by default, configurable in Advanced settings; `switch2_config.py` holds and validates it, and the LAN, firewall and adapter helpers take it as parameters)
-- Monitor pre-flight setup checks (Ethernet, Default Routes, Firewall)
+- Monitor pre-flight setup checks (Ethernet, Default Routes, Isolation, Firewall)
 - Run a local DNS/HTTP responder to intercept Switch requests
 - View real-time logs and network diagnostics
 
@@ -67,11 +67,14 @@ If the app doesn't run with admin privileges from startup, Windows UAC prompts c
 ### Firewall rules
 "Add firewall rules" opens the listener ports set in Advanced settings (`-DnsPort`/`-HttpPort`); the rule names stay fixed so Remove always finds them. Ports, the network mode and Strict offline mode cannot change while rules are installed or the server runs. A successful Restore also removes the rules (`remove_firewall_after_restore()`), unless they are confirmed absent; Restore is only possible with the server stopped.
 
+### Dark title bar
+`style_title_bar()` sets DWM immersive dark mode on the frame window that owns the title bar, which it finds with `GetParent(winfo_id())`. Tk creates that frame only when a toplevel is first laid out, so call it after `update_idletasks()`, never before: the main window and every dialog are built withdrawn, laid out, styled, then shown (`show_dialog()` does this for dialogs). Styling before layout is a silent no-op that leaves a light bar; showing before styling flashes a light bar.
+
 ### Offline checks (fail closed)
 `required_checks_problem()` in the main window is the single rule: Ethernet, Default routes and Isolation must each read "pass" from a fresh read; unknown, warn or a missing row refuses. The injector always applies it and then `check_target_route()` (the real Windows route to the console) and binds/pins the socket to the offline adapter. Strict offline mode applies it to Start server and to the watchdog in both modes. DNS refusals are not isolation evidence; never word them as if they were.
 
 ### Windows reads stay cheap
-`run_preflight()` reads the firewall store from the registry (`read_firewall_rules()`, the key behind `Get-NetFirewallRule -PolicyStore PersistentStore`) and routes and addresses through iphlpapi (`switch2_netapi.py`), both in-process in about a millisecond; the isolation read queries the CIM classes directly. The NetSecurity, NetTCPIP and NetAdapter cmdlets wrap those same sources but took about a second each just to load, so don't bring them back into a check. PowerShell stays only where there is no cheaper read: the adapters read (.NET) and Internet Connection Sharing (COM). Measure with `python toolsenchmark.py preflight`.
+`run_preflight()` reads the firewall store from the registry (`read_firewall_rules()`, the key behind `Get-NetFirewallRule -PolicyStore PersistentStore`) and routes and addresses through iphlpapi (`switch2_netapi.py`), both in-process in about a millisecond; the isolation read queries the CIM classes directly. The NetSecurity, NetTCPIP and NetAdapter cmdlets wrap those same sources but took about a second each just to load, so don't bring them back into a check. PowerShell stays only where there is no cheaper read: the adapters read (.NET) and Internet Connection Sharing (COM). Measure with `python tools\benchmark.py preflight`.
 
 ### Tests that touch Windows
 Never let a test change real networking or write to the real app-data folder: GUI tests patch `LOCALAPPDATA`, the prefs file and every Windows read. PowerShell helper logic is tested through `tests/support.py:run_ps_functions`, which extracts named functions from a `.ps1` with the PowerShell parser and runs them against fakes. Demo mode (`--demo`) and `--smoke-test` run without elevation, so they are the safe way to launch the app or the built exe from an agent shell.
@@ -112,4 +115,4 @@ Never let a test change real networking or write to the real app-data folder: GU
 
 ---
 
-**Last updated**: 2026-11-11
+**Last updated**: 2026-11-12

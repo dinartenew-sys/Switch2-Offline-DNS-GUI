@@ -5,7 +5,7 @@ from pathlib import Path
 
 # The one place the version is set: the window title and the exe's file name
 # (Switch2_Offline_Toolkit_v<APP_VERSION>.exe, from build_exe.bat) both read it.
-APP_VERSION = "5.0"
+APP_VERSION = "5.1"
 EXE_NAME = f"Switch2_Offline_Toolkit_v{APP_VERSION}"
 
 # build_exe.bat bundles the stamp next to the app's modules; a copy run from source has none.

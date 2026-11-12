@@ -1,4 +1,4 @@
-SWITCH 2 OFFLINE TOOLKIT V4.1 - INTEGRATED PAYLOAD INJECTOR
+SWITCH 2 OFFLINE TOOLKIT V5.1 - INTEGRATED PAYLOAD INJECTOR
 ========================================================
 
 This is a separate, offline source-code copy based on the user's v4.0 DNS GUI.
@@ -6,8 +6,31 @@ It includes an in-window CivSwitch JavaScript payload sender. The original DNS,
 HTTP, firewall, LAN, diagnostics, and test functions are retained. Everything
 here runs on the PC: none of it needs filesystem access on the console.
 
-What changed in this update
----------------------------
+What's new in v5.1
+------------------
+- Faster pre-flight checks. The firewall, route and isolation readings no
+  longer start PowerShell: the firewall rules are read from the Windows
+  registry store, routes and addresses through the iphlpapi API, and
+  isolation from the CIM classes. The setup check that took about 1.2 s now
+  takes about 0.5 s, and Check loader and Send JS react in about 0.5 s
+  instead of about 1.7 s. Each check reads exactly what it read before.
+- Smaller, faster-starting .exe. The build leaves out TLS and the
+  compressors the app never uses, so the single file is about 9.6 MB
+  instead of 12.7 MB and its window appears sooner.
+- A cleaner, steadier window. The panels are outlined cards, the title bar
+  is dark on Windows 10 and 11, the buttons share one outlined style with
+  the focused one ringed in the accent colour, and the pre-flight facts are
+  a key/value list. The light theme is styled to match. The window and each
+  dialog now appear complete and centred instead of flashing a light title
+  bar first.
+
+What changed in v5.0
+--------------------
+- The app is now called the Switch 2 Offline Toolkit, and the single-file
+  build is named Switch2_Offline_Toolkit_v<version>.exe.
+
+What changed in v4.1
+--------------------
 - Restore is safer. An automatic recovery now runs only for the one conflict
   it can safely fix (automatic IPv4 back on, but the toolkit's own profile
   address left behind) and removes only that address. Any other restore
@@ -527,7 +550,7 @@ Single-file .exe (no Python needed)
 ------------------------------------
 build_exe.bat first checks the code - ruff for the Python files,
 PSScriptAnalyzer for the PowerShell helpers, then the tests below - and
-only then builds dist\Switch2_Offline_Toolkit_v5.0.exe with PyInstaller. It
+only then builds dist\Switch2_Offline_Toolkit_v5.1.exe with PyInstaller. It
 bundles a SHA-256 manifest of the helpers, README and icon (the app warns
 at start-up if one is missing or changed), then runs the new exe with
 --smoke-test to check that it starts, finds its files and closes, without
@@ -541,7 +564,7 @@ Copy that one file to any Windows PC and double-click it - the PowerShell
 helpers are bundled inside.
 
 Faster start-up: "build_exe.bat onedir" runs the same checks but builds a
-folder, dist\Switch2_Offline_Toolkit_v5.0\, holding the exe and its files
+folder, dist\Switch2_Offline_Toolkit_v5.1\, holding the exe and its files
 already unpacked. A single-file exe unpacks itself to a temporary folder
 on every launch; the folder build skips that. On the PC it was measured on,
 the demo window appeared in about 0.18 s instead of 0.7 s. Copy the whole
@@ -558,7 +581,7 @@ build. A copy run from the source folder with Open_Switch2_GUI.bat shows
 You do not have to build it yourself. GitHub builds the .exe for every
 pull request and every push to main: open the run under the repository's
 Actions tab and download it from the Artifacts section at the bottom of
-the page. Pushing a tag that starts with v (for example v4.1) also
+the page. Pushing a tag that starts with v (for example v5.1) also
 attaches the .exe to a GitHub Release.
 
 Developer tests
