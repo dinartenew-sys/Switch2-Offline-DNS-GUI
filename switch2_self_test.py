@@ -79,14 +79,21 @@ def _check_http(host, port):
     return '200 OK, X-Organization: Nintendo, body "ok"'
 
 
-def run_checks(host, dns_port, http_port, log, *, cancelled: Event | None = None) -> bool:
-    """Return True when all checks pass, or False on failure or cancellation."""
+def run_checks(host, dns_port, http_port, log, *, cancelled: Event | None = None,
+               on_result=None) -> bool:
+    """Return True when all checks pass, or False on failure or cancellation.
+
+    on_result, when given, is called for each check with (ok, label, detail): a
+    structured feed for a caller that shows the checks as a list, not only a log.
+    """
     if cancelled is not None and cancelled.is_set():
         return False
     try:
         socket.inet_pton(socket.AF_INET, host)
     except OSError:
         log(f'FAIL  Invalid local IPv4 address: {host}')
+        if on_result is not None:
+            on_result(False, 'Local IPv4 address', f'Invalid local IPv4 address: {host}')
         return False
 
     checks = (
@@ -100,12 +107,14 @@ def run_checks(host, dns_port, http_port, log, *, cancelled: Event | None = None
             return False
         try:
             detail = check(host, port)
+            ok = True
         except (OSError, ValueError, struct.error, http.client.HTTPException) as exc:
-            result = f'FAIL  {label}: {exc}'
+            detail = str(exc)
+            ok = False
             passed = False
-        else:
-            result = f'PASS  {label}: {detail}'
         if cancelled is not None and cancelled.is_set():
             return False
-        log(result)
+        log(f'PASS  {label}: {detail}' if ok else f'FAIL  {label}: {detail}')
+        if on_result is not None:
+            on_result(ok, label, detail)
     return passed
