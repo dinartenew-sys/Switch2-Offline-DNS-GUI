@@ -669,6 +669,33 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual((self.gui.answered_count, self.gui.blocked_count), (2, 2))
         self.assertEqual(self.gui.activity_counts["text"], "Answered 2 · Blocked 2")
 
+    def test_gather_diagnostics_combines_system_responder_and_manual(self):
+        app = load_gui()
+        preflight_rows = (("Ethernet", "pass", "up"), ("Firewall", "warn", "missing"))
+
+        def fake_checks(host, dns, http, log, *, cancelled=None, on_result=None):
+            on_result(True, "DNS answer", "127.0.0.1")
+            on_result(False, "HTTP reply", "boom")
+            return False
+
+        with mock.patch.object(app, "run_preflight", return_value=preflight_rows), \
+                mock.patch.object(app, "run_checks", fake_checks):
+            rows = app.gather_diagnostics("127.0.0.1", "127.0.0.1", 24, False, None, 5353, 8080, True)
+        self.assertEqual([group for group, *_ in rows],
+                         ["system", "system", "responder", "responder", "manual"])
+        self.assertEqual(rows[0], ("system", "Ethernet", "pass", "up"))
+        self.assertEqual(rows[2], ("responder", "DNS answer", "pass", "127.0.0.1"))
+        self.assertEqual(rows[3][2], "fail")
+        self.assertEqual(rows[-1][0], "manual")
+
+    def test_gather_diagnostics_without_a_running_server_prompts_to_start(self):
+        app = load_gui()
+        with mock.patch.object(app, "run_preflight", return_value=()), \
+                mock.patch.object(app, "run_checks", side_effect=AssertionError("must not run")):
+            rows = app.gather_diagnostics("127.0.0.1", "127.0.0.1", 24, False, None, 5353, 8080, False)
+        self.assertEqual([group for group, *_ in rows], ["responder", "manual"])
+        self.assertEqual(rows[0][2], "unknown")
+
     def test_export_preview_redacts_by_default(self):
         from switch2_tool_dialogs import ExportPreviewDialog
 

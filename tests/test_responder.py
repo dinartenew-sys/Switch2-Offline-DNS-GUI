@@ -74,6 +74,20 @@ class LiveLoopbackTests(unittest.TestCase):
         finally:
             responders.close()
 
+    def test_self_test_reports_each_check_to_on_result(self):
+        dns_port, http_port = free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_STREAM)
+        responders = Responders('127.0.0.1', dns_port, http_port, lambda line: None, diagnostic_ports=())
+        responders.start()
+        results = []
+        try:
+            passed = run_checks('127.0.0.1', dns_port, http_port, lambda line: None,
+                                on_result=lambda ok, label, detail: results.append((ok, label, detail)))
+        finally:
+            responders.close()
+        self.assertTrue(passed)
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(ok for ok, _label, _detail in results))
+
     def test_listeners_own_their_ports(self):
         from switch2_offline_dns_http import (
             DiagnosticTCPHandler, DiagnosticTCPServer, DNSHandler, DNSServer, WebHandler, WebServer,

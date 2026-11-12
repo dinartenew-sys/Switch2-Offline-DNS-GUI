@@ -58,7 +58,7 @@ from switch2_injector import (
 from switch2_history import Attempt, append_record
 from switch2_payloads import cached_library, find as find_payload, identify, read_library
 from switch2_resources import verify as verify_resources
-from switch2_tool_dialogs import ExportPreviewDialog, HistoryDialog, PayloadLibraryDialog
+from switch2_tool_dialogs import DiagnosticsDialog, ExportPreviewDialog, HistoryDialog, PayloadLibraryDialog
 
 
 DNS_PORT = 53
@@ -197,6 +197,34 @@ class ActivityTally:
         return first_seen, answered, blocked
 
 
+def gather_diagnostics(host, switch_ip, prefix, dual_network, firewall_interface,
+                       dns_port, http_port, server_running):
+    """Worker-thread diagnostics: the read-only setup check and, when the server is up,
+    the responder self-test, as one list of (group, name, state, detail) rows. Changes
+    nothing and never contacts the console.
+    """
+    rows = [
+        ("system", name, state, detail)
+        for name, state, detail in run_preflight(
+            host, switch_ip, prefix=prefix, dual_network=dual_network,
+            firewall_interface=firewall_interface, dns_port=dns_port, http_port=http_port,
+        )
+    ]
+    if server_running:
+        responder = []
+        run_checks(host, dns_port, http_port, lambda line: None,
+                   on_result=lambda ok, name, detail: responder.append(
+                       (name, "pass" if ok else "fail", detail)))
+        rows.extend(("responder", name, state, detail) for name, state, detail in responder)
+    else:
+        rows.append(("responder", "Responder self-test", "unknown",
+                     "Start the server, then re-run, to test the DNS and HTTP replies."))
+    rows.append(("manual", "On the console", "manual",
+                 "Verify on the console that the connection test works and the internet is "
+                 "unreachable. Passing local checks does not prove the console is isolated."))
+    return rows
+
+
 class SwitchGui:
     def __init__(self, root, host=DEFAULT_PC_IP, dns_port=DNS_PORT, http_port=HTTP_PORT,
                  switch_ip=DEFAULT_SWITCH_IP, prefix=DEFAULT_PREFIX, demo=False, loader_port=None):
@@ -229,6 +257,7 @@ class SwitchGui:
         self.inject_attempt = None
         self.library_dialog = None
         self.history_dialog = None
+        self.diagnostics_dialog = None
         self.lan_attempt = None
         self.sequence_attempt = None
         # Lines dropped from the top of the Activity log panel (the file keeps them).
@@ -383,7 +412,8 @@ class SwitchGui:
         self.start_button = button(controls, "Start server", self.start, primary=True)
         self.stop_button = button(controls, "Stop server", self.stop)
         self.test_button = button(controls, "Run PC self-test", self.test)
-        for control in (self.start_button, self.stop_button, self.test_button):
+        diagnostics_button = button(controls, "Diagnostics…", self.open_diagnostics)
+        for control in (self.start_button, self.stop_button, self.test_button, diagnostics_button):
             control.pack(side="left", padx=(0, 6))
 
         tk.Frame(controls, bg=BORDER, width=1).pack(side="left", fill="y", padx=(6, 12), pady=3)
@@ -1673,6 +1703,24 @@ class SwitchGui:
             self.host, self.dns_port, self.http_port, self.log, cancelled=cancelled
         ))
 
+    def open_diagnostics(self):
+        if self.diagnostics_dialog is None:
+            self.diagnostics_dialog = DiagnosticsDialog(self.root, self)
+            self.run_diagnostics()
+
+    def run_diagnostics(self):
+        if "diagnostics" in self.pending:
+            return
+        firewall_interface = self.offline_adapter_name() if self.dual_network else None
+        host, switch_ip, prefix = self.host, self.switch_ip, self.prefix
+        dual_network = self.dual_network
+        dns_port, http_port = self.dns_port, self.http_port
+        server_running = self.responders is not None
+        self.work("diagnostics", lambda: gather_diagnostics(
+            host, switch_ip, prefix, dual_network, firewall_interface,
+            dns_port, http_port, server_running,
+        ))
+
     def offline_adapter_name(self):
         """The adapter currently holding the profile address, or None until the profile is applied."""
         state = self.lan_ipv4
@@ -1735,6 +1783,9 @@ class SwitchGui:
                     fg=ACCENT if result else RED
                 )
             self.test_cancel = None
+        elif operation == "diagnostics":
+            if self.diagnostics_dialog is not None:
+                self.diagnostics_dialog.show_results(result or [])
         elif operation == "isolation":
             state, detail = result or ("unknown", "The isolation check did not run.")
             if self.responders is not None and not self.closing:

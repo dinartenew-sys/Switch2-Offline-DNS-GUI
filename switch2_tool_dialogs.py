@@ -358,3 +358,92 @@ class ExportPreviewDialog:
 
     def dismiss(self):
         self.window.destroy()
+
+
+CHECK_ICONS = {
+    "pass": ("✓", ACCENT),
+    "warn": ("⚠", AMBER),
+    "fail": ("✗", RED),
+    "unknown": ("◯", MUTED),
+}
+CHECK_BADGES = {"pass": "OK", "warn": "CHECK", "fail": "FIX", "unknown": "UNKNOWN"}
+GROUP_TITLES = {"system": "System", "responder": "Responder", "manual": "On the console"}
+
+
+class DiagnosticsDialog:
+    """One checklist of the read-only system checks, the responder self-test and the
+    manual console step. Running it changes nothing and never contacts the console.
+    """
+
+    def __init__(self, root, gui):
+        self.gui = gui
+        self.root = root
+        self.rows = []
+        self.window, panel = ui.open_dialog(root, "Diagnostics", self.dismiss)
+        ui.label(panel, "Local checks only. All green here still does not prove the console is "
+                        "isolated from the internet — confirm that on the console itself.",
+                 bg=BG, fg=MUTED, size=9, wraplength=520).pack(anchor="w", pady=(4, 12))
+        self.body = tk.Frame(panel, bg=BG)
+        self.body.pack(fill="both", expand=True)
+        self._message("Running local checks…")
+        actions = tk.Frame(panel, bg=BG)
+        actions.pack(fill="x", pady=(14, 0))
+        ui.button(actions, "Re-run", self.rerun, small=True).pack(side="left")
+        ui.button(actions, "Copy", self.copy, small=True).pack(side="left", padx=(8, 0))
+        ui.button(actions, "Close", self.dismiss).pack(side="right")
+        ui.show_dialog(self.window, root)
+
+    def _clear(self):
+        for child in self.body.winfo_children():
+            child.destroy()
+
+    def _message(self, text):
+        self._clear()
+        ui.label(self.body, text, bg=BG, fg=MUTED, size=10).pack(anchor="w")
+
+    def show_results(self, rows):
+        self.rows = rows
+        self._clear()
+        if not rows:
+            ui.label(self.body, "No results.", bg=BG, fg=MUTED, size=10).pack(anchor="w")
+            return
+        current_group = None
+        for group, name, state, detail in rows:
+            if group != current_group:
+                current_group = group
+                ui.label(self.body, GROUP_TITLES.get(group, group), bg=BG, weight="bold",
+                         size=10).pack(anchor="w", pady=(10, 2))
+            if group == "manual":
+                ui.label(self.body, detail, bg=BG, fg=MUTED, size=9,
+                         wraplength=500).pack(anchor="w", padx=(4, 0))
+                continue
+            symbol, colour = CHECK_ICONS.get(state, CHECK_ICONS["unknown"])
+            line = tk.Frame(self.body, bg=BG)
+            line.pack(fill="x", anchor="w", pady=(3, 0))
+            ui.label(line, symbol, bg=BG, fg=colour, size=10, width=2).pack(side="left")
+            ui.label(line, name, bg=BG, weight="bold", size=9).pack(side="left")
+            ui.label(self.body, detail, bg=BG, fg=MUTED, size=8,
+                     wraplength=500).pack(anchor="w", padx=(28, 0))
+
+    def rerun(self):
+        self._message("Running local checks…")
+        self.gui.run_diagnostics()
+
+    def copy(self):
+        lines = []
+        current_group = None
+        for group, name, state, detail in self.rows:
+            if group != current_group:
+                current_group = group
+                lines.append(GROUP_TITLES.get(group, group))
+            if group == "manual":
+                lines.append(f"  {detail}")
+            else:
+                lines.append(f"  [{CHECK_BADGES.get(state, state.upper())}] {name}: {detail}")
+        text = "\n".join(lines) if lines else "No results yet."
+        self.root.clipboard_clear()
+        self.root.clipboard_append(redact(text))
+
+    def dismiss(self):
+        self.gui.diagnostics_dialog = None
+        self.window.destroy()
