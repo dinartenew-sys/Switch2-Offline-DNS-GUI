@@ -309,7 +309,15 @@ class SwitchGui:
         root.geometry("1220x820")
         root.minsize(1080, 740)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        # Tk creates the frame that owns the title bar only when it first lays the window out, so lay it
+        # out hidden and style the title bar before showing: the window appears complete and already dark.
+        show_when_built = root.state() == "normal"
+        root.withdraw()
         self.build()
+        root.update_idletasks()
+        style_title_bar(root)
+        if show_when_built:
+            root.deiconify()
         self.log("Ready. Connect the PC to the Switch 2 over Ethernet, through the dock or the router the Switch uses.")
         if self.log_path is not None:
             self.log(f"Session log: {self.log_path}")
@@ -338,7 +346,6 @@ class SwitchGui:
 
     def build(self):
         apply_styles(self.root)
-        style_title_bar(self.root)
         layout = tk.Frame(self.root, bg=BG, padx=16, pady=14)
         layout.pack(fill="both", expand=True)
         layout.columnconfigure(0, weight=1)
