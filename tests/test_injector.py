@@ -90,11 +90,17 @@ class InjectorTests(unittest.TestCase):
             p.write_bytes(b"\xef\xbb\xbflog(1)")
             self.assertEqual(read_js(p), (b"\xef\xbb\xbflog(1)", b"log(1)"))
 
+    def test_accepts_a_py_payload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder, "payload.py")
+            p.write_text("print('hi')")
+            self.assertEqual(load_js(p), b"print('hi')")
+
     def test_rejects_empty_wrong_extension_and_invalid_encoding(self):
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder, "test.txt")
             p.write_text("console.log('hi')")
-            with self.assertRaisesRegex(ValueError, ".js"):
+            with self.assertRaisesRegex(ValueError, r"\.js or \.py"):
                 load_js(p)
             p = Path(folder, "empty.js")
             p.write_text("   ")

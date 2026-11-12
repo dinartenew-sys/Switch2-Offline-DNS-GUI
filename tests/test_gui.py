@@ -532,7 +532,7 @@ class MainWindowTests(unittest.TestCase):
         self.gui.refresh_setup()
         self.wait_until_idle()
         self.assertIn("Run full sequence", self.gui.router_status["text"])
-        self.assertIn("choose a .js file", self.gui.inject_hint["text"])
+        self.assertIn("choose a .js or .py file", self.gui.inject_hint["text"])
         self.setup_rows = [(("Ethernet", "pass", ""), ("Default routes", "warn", "IPv6."),
                             ("Isolation", "pass", ""), ("Firewall", "pass", ""))]
         self.gui.inject_payload_path.set("x.js")
