@@ -584,8 +584,9 @@ class MainWindowTests(unittest.TestCase):
         for worker in workers:
             worker.join()
         self.assertEqual(events.qsize(), 1)
-        first_seen, blocked = tally.take()
-        self.assertEqual((first_seen, blocked[("a.example", 1)]["count"]), ({"dns": "12:00:00"}, 4000))
+        first_seen, answered, blocked = tally.take()
+        self.assertEqual((first_seen, answered["dns"], blocked[("a.example", 1)]["count"]),
+                         ({"dns": "12:00:00"}, 4000, 4000))
         tally.console("http", "12:00:01")
         self.assertEqual(events.qsize(), 2)
 
@@ -652,6 +653,21 @@ class MainWindowTests(unittest.TestCase):
         self.gui.session = object()
         self.gui.merge_activity(old)
         self.assertEqual((self.gui.blocked_dns, self.gui.wired_test_times), ({}, {}))
+        self.assertEqual((self.gui.answered_count, self.gui.blocked_count), (0, 0))
+
+    def test_the_activity_panel_counts_answered_and_blocked_requests(self):
+        import queue
+
+        app = load_gui()
+        session = self.gui.session = object()
+        tally = self.gui.activity_tally = app.ActivityTally(session, queue.Queue())
+        tally.console("dns", "12:00:00")
+        tally.console("http", "12:00:00")
+        tally.blocked("x.example", 1, "BLOCKED", "12:00:01")
+        tally.blocked("x.example", 1, "BLOCKED", "12:00:02")
+        self.gui.merge_activity(tally)
+        self.assertEqual((self.gui.answered_count, self.gui.blocked_count), (2, 2))
+        self.assertEqual(self.gui.activity_counts["text"], "Answered 2 · Blocked 2")
 
     def test_export_preview_redacts_by_default(self):
         from switch2_tool_dialogs import ExportPreviewDialog
