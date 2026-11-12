@@ -11,6 +11,7 @@ from threading import Thread
 from uuid import UUID
 
 from switch2_helper import powershell_exe
+from switch2_netapi import best_route, interface_alias_for_guid, ipv4_addresses
 
 
 ADAPTERS_SCRIPT = r"""
@@ -57,43 +58,86 @@ ConvertTo-Json -InputObject @($adapters) -Depth 4 -Compress
 """
 
 
-FIREWALL_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-$names = 'Switch2OfflineDnsGui-53Udp', 'Switch2OfflineDnsGui-80Tcp'
-# A wildcard lets a missing rule return an empty result without masking read errors.
-$rules = foreach ($rule in Get-NetFirewallRule -PolicyStore PersistentStore -Name 'Switch2OfflineDnsGui-*') {
-    if ($rule.Name -notin $names) { continue }
-    $address = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule
-    $port = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule
-    $interface = Get-NetFirewallInterfaceFilter -AssociatedNetFirewallRule $rule
-    [pscustomobject]@{
-        name = $rule.Name
-        group = $rule.Group
-        enabled = [string]$rule.Enabled
-        direction = [string]$rule.Direction
-        action = [string]$rule.Action
-        protocol = [string]$port.Protocol
-        port = [string]$port.LocalPort
-        local = @($address.LocalAddress)
-        remote = @($address.RemoteAddress)
-        interface = @($interface.InterfaceAlias)
+# Windows keeps its persistent firewall store (what Get-NetFirewallRule -PolicyStore
+# PersistentStore reads) in this key, one string value per rule, named by the rule's name.
+FIREWALL_RULES_KEY = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules"
+GUI_RULE_NAMES = ("Switch2OfflineDnsGui-53Udp", "Switch2OfflineDnsGui-80Tcp")
+
+
+def _firewall_rule(name, text, alias_for_guid=None):
+    """One stored rule ("v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|LPort=53|...") as the
+    row _firewall() checks, worded as Get-NetFirewallRule shows it: a scope the rule does
+    not restrict reads "Any", and an interface GUID becomes the adapter's name (or stays a
+    bare GUID when no adapter has it any more).
+    """
+    fields = {}
+    for token in text.split("|")[1:]:
+        key, separator, value = token.partition("=")
+        if separator:
+            fields.setdefault(key, []).append(value)
+
+    def first(key, default=""):
+        return fields.get(key, [default])[0]
+
+    interfaces = [(alias_for_guid(guid) if alias_for_guid else None) or _bare_guid(guid)
+                  for guid in fields.get("IF", ())]
+    return {
+        "name": name,
+        "group": first("EmbedCtxt", None),
+        "enabled": {"TRUE": "True", "FALSE": "False"}.get(first("Active").upper(), first("Active")),
+        "direction": {"In": "Inbound", "Out": "Outbound"}.get(first("Dir"), first("Dir")),
+        "action": first("Action"),
+        "protocol": first("Protocol", "Any"),
+        "port": " ".join(fields.get("LPort", ["Any"])),
+        "local": fields.get("LA4", []) + fields.get("LA6", []) or ["Any"],
+        "remote": fields.get("RA4", []) + fields.get("RA6", []) or ["Any"],
+        "interface": interfaces or ["Any"],
     }
-}
-ConvertTo-Json -InputObject @($rules | Where-Object { $null -ne $_ }) -Depth 4 -Compress
-"""
+
+
+def _bare_guid(text):
+    try:
+        return str(UUID(text))
+    except ValueError:
+        return text
+
+
+def read_firewall_rules(names=GUI_RULE_NAMES, alias_for_guid=interface_alias_for_guid):
+    """The app's rules from the persistent firewall store, read from the registry directly.
+
+    A rule that is not there is simply absent from the result; a store that cannot be
+    read raises OSError, so a failed read never passes for "no rules".
+    """
+    import winreg
+
+    rows = []
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, FIREWALL_RULES_KEY, 0, winreg.KEY_READ) as key:
+        for name in names:
+            try:
+                text, kind = winreg.QueryValueEx(key, name)
+            except FileNotFoundError:
+                continue
+            if kind != winreg.REG_SZ or not isinstance(text, str):
+                raise ValueError(f"Unexpected firewall rule data for {name}")
+            rows.append(_firewall_rule(name, text, alias_for_guid))
+    return rows
 
 
 # Everything that could carry traffic between the offline network and the internet:
 # the global router flag, per-interface forwarding, Internet Connection Sharing and
 # a Windows network bridge (the MAC Bridge miniport, and adapters bound to it).
+# The CIM classes are read directly: Get-NetIPInterface and Get-NetAdapter wrap these same
+# classes, but loading their modules took most of a second on every check.
 ISOLATION_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
+$ns = 'root/StandardCimv2'
 $router = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name IPEnableRouter -ErrorAction SilentlyContinue
-$forwarding = foreach ($interface in Get-NetIPInterface | Where-Object { $_.ConnectionState -eq 'Connected' }) {
+$forwarding = foreach ($interface in Get-CimInstance -Namespace $ns -ClassName MSFT_NetIPInterface) {
+    if ($interface.ConnectionState -ne 1) { continue }
     [pscustomobject]@{
         name = $interface.InterfaceAlias
-        family = [string]$interface.AddressFamily
-        forwarding = ([string]$interface.Forwarding -eq 'Enabled')
+        family = $(if ($interface.AddressFamily -eq 2) { 'IPv4' } elseif ($interface.AddressFamily -eq 23) { 'IPv6' } else { [string]$interface.AddressFamily })
+        forwarding = ($interface.Forwarding -eq 1)
     }
 }
 $shared = @()
@@ -109,10 +153,12 @@ catch { $sharingReadable = $false }
 $bridged = @()
 $bridgeReadable = $true
 try {
-    $bridged += @(Get-NetAdapter -IncludeHidden | Where-Object {
-        $_.InterfaceDescription -like '*MAC Bridge Miniport*' -and $_.Status -ne 'Disabled'
+    # Get-NetAdapter shows "Disabled" for operational status Down with admin status Down.
+    $bridged += @(Get-CimInstance -Namespace $ns -ClassName MSFT_NetAdapter | Where-Object {
+        $_.InterfaceDescription -like '*MAC Bridge Miniport*' -and
+        -not ($_.InterfaceOperationalStatus -eq 2 -and $_.InterfaceAdminStatus -eq 2)
     } | ForEach-Object { $_.Name })
-    $bridged += @(Get-NetAdapterBinding -ComponentID ms_bridge -ErrorAction SilentlyContinue |
+    $bridged += @(Get-CimInstance -Namespace $ns -ClassName MSFT_NetAdapterBindingSettingData -Filter "ComponentID = 'ms_bridge'" |
         Where-Object { $_.Enabled } | ForEach-Object { $_.Name })
 }
 catch { $bridgeReadable = $false }
@@ -340,32 +386,6 @@ def _dual_network_routes(found, offline_name, unreadable):
     return "pass", "No default routes found; the offline adapter cannot reach the internet."
 
 
-# Which interface and source address Windows would use for the console's address,
-# plus every IPv4 address on the PC so an overlapping subnet elsewhere can be spotted.
-TARGET_ROUTE_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-$found = @(Find-NetRoute -RemoteIPAddress '__TARGET__')
-$source = $found | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' } | Select-Object -First 1
-$route = $found | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
-$addresses = foreach ($address in Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore) {
-    [pscustomobject]@{
-        ip = $address.IPAddress
-        prefix = [int]$address.PrefixLength
-        index = [int]$address.InterfaceIndex
-        alias = $address.InterfaceAlias
-    }
-}
-ConvertTo-Json -InputObject @([pscustomobject]@{
-    source_ip = if ($source) { $source.IPAddress } else { $null }
-    index = if ($route) { [int]$route.InterfaceIndex } else { $null }
-    alias = if ($route) { $route.InterfaceAlias } else { $null }
-    destination = if ($route) { $route.DestinationPrefix } else { $null }
-    next_hop = if ($route) { $route.NextHop } else { $null }
-    addresses = @($addresses | Where-Object { $null -ne $_ })
-}) -Depth 4 -Compress
-"""
-
-
 def _target_route(data, host, prefix, target):
     """Pure check that Windows reaches `target` directly from `host` on the offline adapter.
 
@@ -409,9 +429,11 @@ def check_target_route(host, prefix, target):
         return "unknown", "Route checks are available on Windows.", None
     try:
         target = str(ipaddress.IPv4Address(target))
-        data = _read_json(TARGET_ROUTE_SCRIPT.replace("__TARGET__", target), single=True, timeout=8)
+        # Windows' own choice of route and source address for the console, plus every
+        # IPv4 address on the PC so an overlapping subnet elsewhere can be spotted.
+        data = {**best_route(target), "addresses": ipv4_addresses()}
         return _target_route(data, host, prefix, target)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, TypeError):
         return "unknown", f"Unable to read the Windows route to {target}.", None
 
 
@@ -620,14 +642,10 @@ def run_preflight(
     system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     read_errors = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
     firewall = "unknown", "Windows did not provide the app's firewall rule status.", None
-
-    def read_firewall():
-        nonlocal firewall
-        try:
-            firewall = _firewall(_read_json(FIREWALL_SCRIPT), host, switch_ip, firewall_interface,
-                                 dns_port, http_port)
-        except read_errors:
-            pass
+    try:
+        firewall = _firewall(read_firewall_rules(), host, switch_ip, firewall_interface, dns_port, http_port)
+    except read_errors:
+        pass
 
     isolation = "unknown", "Windows did not report the forwarding and sharing settings."
 
@@ -638,9 +656,7 @@ def run_preflight(
         except read_errors:
             pass
 
-    # These reads are independent of the adapter and route checks.
-    firewall_worker = Thread(target=read_firewall, daemon=True)
-    firewall_worker.start()
+    # The isolation read is independent of the adapter and route checks.
     isolation_worker = Thread(target=read_isolation, daemon=True)
     isolation_worker.start()
     try:
@@ -661,7 +677,6 @@ def run_preflight(
         on_ipv4(status)
 
     routes = _routes(system32, adapters, host, dual_network)
-    firewall_worker.join()
     isolation_worker.join()
     if on_firewall is not None:
         # None (the read failed or never ran) is reported as "unknown": not present

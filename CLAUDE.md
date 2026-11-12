@@ -69,6 +69,9 @@ If the app doesn't run with admin privileges from startup, Windows UAC prompts c
 ### Offline checks (fail closed)
 `required_checks_problem()` in the main window is the single rule: Ethernet, Default routes and Isolation must each read "pass" from a fresh read; unknown, warn or a missing row refuses. The injector always applies it and then `check_target_route()` (the real Windows route to the console) and binds/pins the socket to the offline adapter. Strict offline mode applies it to Start server and to the watchdog in both modes. DNS refusals are not isolation evidence; never word them as if they were.
 
+### Windows reads stay cheap
+`run_preflight()` reads the firewall store from the registry (`read_firewall_rules()`, the key behind `Get-NetFirewallRule -PolicyStore PersistentStore`) and routes and addresses through iphlpapi (`switch2_netapi.py`), both in-process in about a millisecond; the isolation read queries the CIM classes directly. The NetSecurity, NetTCPIP and NetAdapter cmdlets wrap those same sources but took about a second each just to load, so don't bring them back into a check. PowerShell stays only where there is no cheaper read: the adapters read (.NET) and Internet Connection Sharing (COM). Measure with `python toolsenchmark.py preflight`.
+
 ### Tests that touch Windows
 Never let a test change real networking or write to the real app-data folder: GUI tests patch `LOCALAPPDATA`, the prefs file and every Windows read. PowerShell helper logic is tested through `tests/support.py:run_ps_functions`, which extracts named functions from a `.ps1` with the PowerShell parser and runs them against fakes. Demo mode (`--demo`) and `--smoke-test` run without elevation, so they are the safe way to launch the app or the built exe from an agent shell.
 

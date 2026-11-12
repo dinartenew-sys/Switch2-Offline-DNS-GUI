@@ -9,7 +9,7 @@
 - payload:   main-thread time from Send JS to the confirmation for a 4 MiB file.
 - startup:   building the main window from source until its first idle.
 - preflight: the real read-only Windows setup check (no elevation, nothing changed),
-             with the number of PowerShell processes it starts.
+             with the number of helper processes it starts.
 - exe:       launch-to-exit time of `<exe> --smoke-test` (bundled files + Tk ready),
              for each exe path given with --exe.
 
