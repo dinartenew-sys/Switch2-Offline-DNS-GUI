@@ -826,26 +826,25 @@ class SwitchGui:
         activity = card(left, padx=14, pady=12)
         activity.grid(row=0, column=0, sticky="nsew")
         activity.columnconfigure(0, weight=1)
-        activity.rowconfigure(2, weight=1)
+        activity.rowconfigure(1, weight=1)
         activity_header = tk.Frame(activity, bg=PANEL)
-        activity_header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        activity_header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         heading(activity_header, "Activity log").pack(side="left")
+        # A live, at-a-glance tally of the console's requests for the current server run,
+        # beside the title: how many connection-check requests the responder answered, and
+        # how many DNS queries it refused. A rising blocked count is the block working.
+        self.activity_counts = label(activity_header, "", fg=MUTED, size=9)
+        self.activity_counts.pack(side="left", padx=(12, 0))
         button(activity_header, "History…", self.open_history, small=True).pack(side="left", padx=(12, 0))
         button(activity_header, "Clear", self.clear_log, small=True).pack(side="right")
         button(activity_header, "Copy log", self.copy_log, small=True).pack(side="right", padx=(0, 6))
         button(activity_header, "Export", self.export_log, small=True).pack(side="right", padx=(0, 6))
         self.diagnostics_button = button(activity_header, "Copy diagnostics", self.copy_diagnostics, small=True)
         self.diagnostics_button.pack(side="right", padx=(0, 6))
-
-        # A live, at-a-glance tally of the console's requests for the current server run:
-        # how many connection-check requests the responder answered, and how many DNS
-        # queries it refused. A rising blocked count is the block working, not an error.
-        self.activity_counts = label(activity, "", fg=MUTED, size=9)
-        self.activity_counts.grid(row=1, column=0, sticky="w", pady=(0, 8))
         self.refresh_activity_counts()
 
         log_panel = tk.Frame(activity, bg=LOG_BG, highlightthickness=1, highlightbackground=BORDER)
-        log_panel.grid(row=2, column=0, sticky="nsew")
+        log_panel.grid(row=1, column=0, sticky="nsew")
         self.log_view = tk.Text(
             log_panel, bg=LOG_BG, fg=TEXT, font=("Consolas", 10), wrap="word", width=1, height=1,
             selectbackground=SELECTION, selectforeground=TEXT, relief="flat", bd=0,
