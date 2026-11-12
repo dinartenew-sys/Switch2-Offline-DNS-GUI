@@ -162,6 +162,7 @@ class ActivityTally:
         self._events = events
         self._lock = threading.Lock()
         self._first_seen = {}
+        self._answered = {}
         self._blocked = {}
         self._queued = False
 
@@ -174,7 +175,10 @@ class ActivityTally:
             self._events.put(("activity", self))
 
     def console(self, protocol, stamp):
-        self._record(lambda: self._first_seen.setdefault(protocol, stamp))
+        def change():
+            self._first_seen.setdefault(protocol, stamp)
+            self._answered[protocol] = self._answered.get(protocol, 0) + 1
+        self._record(change)
 
     def blocked(self, hostname, qtype, outcome, stamp):
         def change():
@@ -185,11 +189,12 @@ class ActivityTally:
         self._record(change)
 
     def take(self):
-        """Everything recorded since the last take: (first time per protocol, blocked counts)."""
+        """Everything recorded since the last take: (first time per protocol, answered
+        counts per protocol, blocked counts)."""
         with self._lock:
-            first_seen, blocked = self._first_seen, self._blocked
-            self._first_seen, self._blocked, self._queued = {}, {}, False
-        return first_seen, blocked
+            first_seen, answered, blocked = self._first_seen, self._answered, self._blocked
+            self._first_seen, self._answered, self._blocked, self._queued = {}, {}, {}, False
+        return first_seen, answered, blocked
 
 
 class SwitchGui:
@@ -212,6 +217,10 @@ class SwitchGui:
         # gets them even when that tick closes the window.
         self.unwritten_lines = []
         self.activity_tally = None
+        # Running totals for the current (or most recent) server run, shown live in the
+        # Activity panel: requests the responder answered and DNS queries it refused.
+        self.answered_count = 0
+        self.blocked_count = 0
         # Separate, explicit CivSwitch JS sender. Never auto-send on connect.
         self.inject_target_ip = tk.StringVar(value=self.switch_ip)
         self.inject_target_port = tk.StringVar(value=str(loader_port or 9026))
@@ -817,9 +826,9 @@ class SwitchGui:
         activity = card(left, padx=14, pady=12)
         activity.grid(row=0, column=0, sticky="nsew")
         activity.columnconfigure(0, weight=1)
-        activity.rowconfigure(1, weight=1)
+        activity.rowconfigure(2, weight=1)
         activity_header = tk.Frame(activity, bg=PANEL)
-        activity_header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        activity_header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         heading(activity_header, "Activity log").pack(side="left")
         button(activity_header, "History…", self.open_history, small=True).pack(side="left", padx=(12, 0))
         button(activity_header, "Clear", self.clear_log, small=True).pack(side="right")
@@ -828,8 +837,15 @@ class SwitchGui:
         self.diagnostics_button = button(activity_header, "Copy diagnostics", self.copy_diagnostics, small=True)
         self.diagnostics_button.pack(side="right", padx=(0, 6))
 
+        # A live, at-a-glance tally of the console's requests for the current server run:
+        # how many connection-check requests the responder answered, and how many DNS
+        # queries it refused. A rising blocked count is the block working, not an error.
+        self.activity_counts = label(activity, "", fg=MUTED, size=9)
+        self.activity_counts.grid(row=1, column=0, sticky="w", pady=(0, 8))
+        self.refresh_activity_counts()
+
         log_panel = tk.Frame(activity, bg=LOG_BG, highlightthickness=1, highlightbackground=BORDER)
-        log_panel.grid(row=1, column=0, sticky="nsew")
+        log_panel.grid(row=2, column=0, sticky="nsew")
         self.log_view = tk.Text(
             log_panel, bg=LOG_BG, fg=TEXT, font=("Consolas", 10), wrap="word", width=1, height=1,
             selectbackground=SELECTION, selectforeground=TEXT, relief="flat", bd=0,
@@ -843,6 +859,11 @@ class SwitchGui:
         self.log_view.tag_configure("console", foreground=ACCENT)
         self.log_view.tag_configure("link_up", foreground=ACCENT)
         self.log_view.tag_configure("link_down", foreground=RED)
+
+    def refresh_activity_counts(self):
+        """Update the Activity panel's live tally of answered vs blocked console requests."""
+        self.activity_counts.configure(
+            text=f"Answered {self.answered_count} · Blocked {self.blocked_count}")
 
     def build_setup(self, body):
         sidebar = card(body, padx=14, pady=12, width=360)
@@ -1478,9 +1499,10 @@ class SwitchGui:
     def merge_activity(self, tally, *, ended_session=False):
         """Fold a tally into this session's counts; `ended_session` accepts the tally of a
         server run that has just stopped, which is no longer the current session."""
-        first_seen, blocked = tally.take()
+        first_seen, answered, blocked = tally.take()
         if tally.session is not self.session and not ended_session:
             return
+        self.answered_count += sum(answered.values())
         for protocol, stamp in first_seen.items():
             self.show_console_activity(tally.session, protocol, stamp)
         for (hostname, qtype), seen in blocked.items():
@@ -1489,6 +1511,8 @@ class SwitchGui:
             entry["count"] += seen["count"]
             entry["last_seen"] = seen["last_seen"]
             entry["outcome"] = seen["outcome"]
+            self.blocked_count += seen["count"]
+        self.refresh_activity_counts()
 
     def show_console_activity(self, session, protocol, stamp):
         """Log once per server run, when the Switch's own DNS request and the
@@ -1535,6 +1559,9 @@ class SwitchGui:
         self.check_status.configure(text="PC self-test pending", fg=MUTED)
         self.wired_test_times = {}
         self.blocked_dns = {}
+        self.answered_count = 0
+        self.blocked_count = 0
+        self.refresh_activity_counts()
         session = self.session = object()
         tally = self.activity_tally = ActivityTally(session, self.events)
 
