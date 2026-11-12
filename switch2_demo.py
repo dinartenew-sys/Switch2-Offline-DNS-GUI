@@ -64,6 +64,12 @@ class LoopbackLoader:
                     f"Demo loader {SIMULATED}: received {len(data)} bytes, SHA-256 {digest}.\n"
                     "Nothing was executed; this is not a console.\n".encode("utf-8")
                 )
+                # Send our FIN and wait for the client to finish and close, so its
+                # pending recv sees a clean EOF. A plain close() under load can reach
+                # the client as an RST (WinError 10054) even though every byte arrived.
+                connection.shutdown(socket.SHUT_WR)
+                while connection.recv(65536):
+                    pass
             except OSError:
                 pass
 
