@@ -431,7 +431,7 @@ class SwitchGui:
         notice = tk.Frame(toolbar, bg=NOTICE_BG)
         notice.pack(fill="x")
         tk.Frame(notice, bg=AMBER, width=3).pack(side="left", fill="y")
-        notice_text = ("DEMO MODE  -  every adapter, check, firewall and LAN result is simulated, and Send JS "
+        notice_text = ("DEMO MODE  -  every adapter, check, firewall and LAN result is simulated, and Send "
                        "goes to a local test loader. Nothing on this PC or any console is changed."
                        if self.demo else
                        "⚠  Use the PC's Ethernet only. Disconnect Wi-Fi and VPN, and keep bridging and "
@@ -483,13 +483,13 @@ class SwitchGui:
         self.inject_payload_name = tk.StringVar(value="")
         self.inject_path_entry = entry(frame, self.inject_payload_name, state="readonly")
         self.inject_path_entry.grid(row=0, column=6, sticky="ew", ipady=5, padx=(0, 8))
-        self.inject_browse = button(frame, "Browse JS…", self.browse_payload)
+        self.inject_browse = button(frame, "Browse…", self.browse_payload)
         self.inject_browse.grid(row=0, column=7, padx=(0, 6))
         self.inject_library = button(frame, "Library…", self.open_library)
         self.inject_library.grid(row=0, column=8, padx=(0, 6))
         self.inject_check = button(frame, "Check loader", self.check_injector)
         self.inject_check.grid(row=0, column=9, padx=(0, 6))
-        self.inject_send = button(frame, "Send JS", self.send_payload, primary=True)
+        self.inject_send = button(frame, "Send", self.send_payload, primary=True)
         self.inject_send.grid(row=0, column=10, padx=(0, 6))
         self.inject_cancel_button = button(frame, "Cancel", self.cancel_injector)
         self.inject_cancel_button.grid(row=0, column=11)
@@ -806,7 +806,7 @@ class SwitchGui:
         if self.pending & {"lan", "renew", "firewall", "start", "stop", "preflight"}:
             return "Waiting for Windows to finish the current request."
         if not self.inject_payload_path.get():
-            return "Send JS: choose a .js or .py file with Browse JS or Library first."
+            return "Send: choose a .js or .py file with Browse or Library first."
         entry = find_payload(cached_library(), self.inject_payload_path.get())
         mismatch = self.firmware_mismatch(entry)
         if mismatch:
@@ -816,8 +816,8 @@ class SwitchGui:
         if problem is not None:
             name, state, _detail = problem
             badge = SETUP_STATES.get(state, SETUP_STATES["unknown"])[0]
-            return f"Send JS will re-check and refuse while {name} shows {badge}."
-        return "Send JS re-checks Ethernet, routes, isolation and the route to the Switch before connecting."
+            return f"Send will re-check and refuse while {name} shows {badge}."
+        return "Send re-checks Ethernet, routes, isolation and the route to the Switch before connecting."
 
     def next_step(self):
         """Guided setup: the next thing to do, from what the app can observe."""

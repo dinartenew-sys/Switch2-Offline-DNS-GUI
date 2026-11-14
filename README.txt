@@ -12,7 +12,7 @@ What's new in v5.1
   longer start PowerShell: the firewall rules are read from the Windows
   registry store, routes and addresses through the iphlpapi API, and
   isolation from the CIM classes. The setup check that took about 1.2 s now
-  takes about 0.5 s, and Check loader and Send JS react in about 0.5 s
+  takes about 0.5 s, and Check loader and Send react in about 0.5 s
   instead of about 1.7 s. Each check reads exactly what it read before.
 - Smaller, faster-starting .exe. The build leaves out TLS and the
   compressors the app never uses, so the single file is about 9.6 MB
@@ -23,6 +23,8 @@ What's new in v5.1
   a key/value list. The light theme is styled to match. The window and each
   dialog now appear complete and centred instead of flashing a light title
   bar first.
+- The Send JS and Browse JS buttons are now just Send and Browse, since
+  they handle .py payloads as well as .js ones.
 
 What changed in v5.0
 --------------------
@@ -62,14 +64,14 @@ HOW TO USE THE PAYLOAD INJECTOR
 3. Start the DNS/HTTP server if needed for your CivSwitch workflow. Launch
    CivSwitch on the console until it says it is awaiting a payload.
 4. In the CivSwitch injector row, choose Switch IP and port
-   (defaults 192.168.77.2:9026), then Browse JS (or Library...) and select a
+   (defaults 192.168.77.2:9026), then Browse... (or Library...) and select a
    trusted .js file. The line under the row says why an action is
-   unavailable, or what Send JS will check first.
+   unavailable, or what Send will check first.
 5. Optional: Check loader. This only checks that the TCP port accepts a
    connection: it DOES NOT authenticate the program on the other end. NO
    LOADER YET means nothing is listening yet; open the loader and try again.
    The console may log 'No valid data received' from this empty connection.
-6. Select Send JS. The confirmation shows the size and SHA-256 of the exact
+6. Select Send. The confirmation shows the size and SHA-256 of the exact
    bytes that will be sent. A FRESH read-only Ethernet, default-route,
    isolation and route-to-the-console check must pass BEFORE anything is
    sent. Results appear in the Activity log and in History.
@@ -97,8 +99,8 @@ Payload library, digests and history
   them on the console. The library is plain data in
   %LOCALAPPDATA%\Switch2OfflineDnsGui\payload_library.json; nothing in it is
   executed, and using an entry only selects the file.
-- "Fill digest from file" stores the SHA-256 of the bytes Send JS would
-  send. When an entry has a trusted digest, Send JS refuses different bytes
+- "Fill digest from file" stores the SHA-256 of the bytes that Send would
+  transmit. When an entry has a trusted digest, Send refuses different bytes
   before asking. A digest identifies bytes; it does not make them safe.
 - History... lists every LAN change, full sequence, loader check and send,
   with the PC adapter it used, the checks it relied on (and when they were
@@ -108,7 +110,7 @@ Payload library, digests and history
   operation or sends anything again.
 - Advanced settings, "Your console": type your firmware (e.g. 20.4.0) and
   loader. The app cannot read these from the console, so they are always
-  shown as declared by you. Send JS shows them, and notes when a library
+  shown as declared by you. Send shows them, and notes when a library
   payload declares a different firmware; neither side is verified.
 
 Strict offline mode
@@ -120,7 +122,7 @@ bridging) and refuses unless all three pass; unknown or unreadable counts as
 not passing. While the server runs, a watchdog repeats those checks every 30
 seconds in either network mode and stops the server if any of them stops
 passing. Unplugging or reconnecting the Ethernet cable triggers the same
-check at once. Check loader and Send JS need the same passes in every mode.
+check at once. Check loader and Send need the same passes in every mode.
 
 What the checks can and cannot prove
 ------------------------------------
@@ -144,7 +146,7 @@ Run "Open_Switch2_GUI.bat --demo" (or the exe with --demo) to try the whole
 window without administrator rights, a console, or any change to the PC.
 Adapters, checks, LAN and firewall results are simulated and say
 "(simulated)"; the DNS/HTTP listeners use 127.0.0.1 on free high ports, and
-Send JS goes to a local test loader that only counts and hashes what it
+Send goes to a local test loader that only counts and hashes what it
 receives. Demo history is kept separately from real history.
 
 SAFETY AND LIMITATIONS

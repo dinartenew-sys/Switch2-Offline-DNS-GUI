@@ -6,7 +6,7 @@
 - burst:     the demo window (hidden, loopback only) under a DNS burst from 127.0.0.1:
              queue peak, main-thread time, how long a log line queued after the burst
              waits, and whether every request was counted.
-- payload:   main-thread time from Send JS to the confirmation for a 4 MiB file.
+- payload:   main-thread time from Send to the confirmation for a 4 MiB file.
 - startup:   building the main window from source until its first idle.
 - preflight: the real read-only Windows setup check (no elevation, nothing changed),
              with the number of helper processes it starts.

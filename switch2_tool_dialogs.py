@@ -49,7 +49,7 @@ def _listbox(parent, *, height, width):
 class PayloadLibraryDialog:
     """A local list of trusted payload files with their declared details.
 
-    Using an entry only selects the file; Send JS still shows its confirmation.
+    Using an entry only selects the file; Send still shows its confirmation.
     """
 
     def __init__(self, root, gui):
@@ -58,7 +58,7 @@ class PayloadLibraryDialog:
         self.window, panel = ui.open_dialog(root, "Payload library", self.dismiss)
         ui.label(panel, "Files you trust, with what you know about them. Requirements are declarations "
                         "from you or the author; the app cannot check them on the console. Using a payload "
-                        "only selects it: Send JS still asks you to confirm.",
+                        "only selects it: Send still asks you to confirm.",
                  bg=BG, fg=MUTED, size=9, wraplength=640).pack(anchor="w", pady=(4, 10))
         body = tk.Frame(panel, bg=BG)
         body.pack(fill="both", expand=True)
@@ -135,7 +135,7 @@ class PayloadLibraryDialog:
     def add_current(self):
         path = self.gui.inject_payload_path.get().strip()
         if not path:
-            self.say("Choose a payload with Browse JS first, then add it here.", AMBER)
+            self.say("Choose a payload with Browse first, then add it here.", AMBER)
             return
         if find(self.entries, path) is None:
             entry = PayloadEntry(path=path, name=Path(path).stem)
@@ -154,7 +154,7 @@ class PayloadLibraryDialog:
             self.say(f"Could not read the file: {exc}", RED)
             return
         self.vars["expected_sha256"].set(digest)
-        self.say("Digest of the bytes Send JS would send right now. Save to trust exactly these bytes.")
+        self.say("Digest of the bytes Send would transmit right now. Save to trust exactly these bytes.")
 
     def save(self):
         entry = self.selected()
