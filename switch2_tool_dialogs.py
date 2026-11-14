@@ -381,7 +381,7 @@ class DiagnosticsDialog:
         self.rows = []
         self.window, panel = ui.open_dialog(root, "Diagnostics", self.dismiss)
         ui.label(panel, "Local checks only. All green here still does not prove the console is "
-                        "isolated from the internet — confirm that on the console itself.",
+                        "isolated from the internet. Confirm that on the console itself.",
                  bg=BG, fg=MUTED, size=9, wraplength=520).pack(anchor="w", pady=(4, 12))
         self.body = tk.Frame(panel, bg=BG)
         self.body.pack(fill="both", expand=True)

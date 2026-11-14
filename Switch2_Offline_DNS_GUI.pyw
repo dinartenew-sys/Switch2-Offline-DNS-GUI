@@ -1040,7 +1040,7 @@ class SwitchGui:
         lan_known = self.lan_ipv4 is not None and self.backup_saved is not None
         if lan_known and self.lan_ipv4.ip != self.host and self.backup_saved is False:
             self.cleanup_banner.configure(
-                text="All clear \u2014 server stopped, no GUI firewall rules installed, and the "
+                text="All clear: server stopped, no GUI firewall rules installed, and the "
                      "Ethernet profile is not applied. Safe to reconnect your normal network.", fg=ACCENT
             )
             self.cleanup_banner.grid()
@@ -1553,7 +1553,7 @@ class SwitchGui:
         self.wired_test_times[protocol] = stamp
         if len(self.wired_test_times) == 2:
             self.log(
-                f"Connection test confirmed — DNS request at {self.wired_test_times['dns']}, "
+                f"Connection test confirmed: DNS request at {self.wired_test_times['dns']}, "
                 f"HTTP reply at {self.wired_test_times['http']}."
             )
 
