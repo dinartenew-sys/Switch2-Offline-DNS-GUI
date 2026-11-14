@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "responder-loopback",
+      "runtimeExecutable": "py",
+      "runtimeArgs": [
+        "-3",
+        "switch2_offline_dns_http.py",
+        "--host", "127.0.0.1",
+        "--dns-port", "8053",
+        "--http-port", "8077",
+        "--no-diagnostics"
+      ],
+      "port": 8077
+    }
+  ]
+}
