@@ -806,7 +806,7 @@ class SwitchGui:
         if self.pending & {"lan", "renew", "firewall", "start", "stop", "preflight"}:
             return "Waiting for Windows to finish the current request."
         if not self.inject_payload_path.get():
-            return "Send: choose a .js or .py file with Browse or Library first."
+            return ""
         entry = find_payload(cached_library(), self.inject_payload_path.get())
         mismatch = self.firmware_mismatch(entry)
         if mismatch:
