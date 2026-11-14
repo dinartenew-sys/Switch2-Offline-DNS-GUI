@@ -397,7 +397,7 @@ class SwitchGui:
         label(title, "Switch 2 Offline Toolkit", bg=BG, size=17, weight="bold").pack(side="left")
         label(title, f"v{APP_VERSION}", bg=BG, fg=MUTED, size=10).pack(side="left", padx=(8, 0), pady=(5, 0))
         label(header, "Local DNS and HTTP responder for the Switch 2 connection test, "
-              "with a manual CivSwitch JS sender.", bg=BG, fg=MUTED, size=9).grid(row=1, column=0, sticky="w")
+              "with a manual CivSwitch payload sender.", bg=BG, fg=MUTED, size=9).grid(row=1, column=0, sticky="w")
         chip = card(header, bg=CHIP_BG, padx=12, pady=6)
         chip.grid(row=0, column=1, rowspan=2, sticky="e")
         self.status_dot = label(chip, "●", bg=CHIP_BG, fg=MUTED, size=9)
