@@ -249,7 +249,7 @@ class SwitchGui:
         # Activity panel: requests the responder answered and DNS queries it refused.
         self.answered_count = 0
         self.blocked_count = 0
-        # Separate, explicit CivSwitch JS sender. Never auto-send on connect.
+        # Separate, explicit CivSwitch payload sender. Never auto-send on connect.
         self.inject_target_ip = tk.StringVar(value=self.switch_ip)
         self.inject_target_port = tk.StringVar(value=str(loader_port or 9026))
         self.inject_payload_path = tk.StringVar(value="")

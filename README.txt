@@ -65,7 +65,7 @@ HOW TO USE THE PAYLOAD INJECTOR
    CivSwitch on the console until it says it is awaiting a payload.
 4. In the CivSwitch injector row, choose Switch IP and port
    (defaults 192.168.77.2:9026), then Browse... (or Library...) and select a
-   trusted .js file. The line under the row says why an action is
+   trusted .js or .py file. The line under the row says why an action is
    unavailable, or what Send will check first.
 5. Optional: Check loader. This only checks that the TCP port accepts a
    connection: it DOES NOT authenticate the program on the other end. NO
@@ -93,10 +93,10 @@ stops the operation; it cannot recall bytes already delivered.
 
 Payload library, digests and history
 ------------------------------------
-- Library... keeps a list of .js files you trust with their name, version,
-  source link, author, notes, favourites and the loader/firmware versions
-  they declare. Those requirements are declarations: the app does not check
-  them on the console. The library is plain data in
+- Library... keeps a list of .js and .py files you trust with their name,
+  version, source link, author, notes, favourites and the loader/firmware
+  versions they declare. Those requirements are declarations: the app does
+  not check them on the console. The library is plain data in
   %LOCALAPPDATA%\Switch2OfflineDnsGui\payload_library.json; nothing in it is
   executed, and using an entry only selects the file.
 - "Fill digest from file" stores the SHA-256 of the bytes that Send would
