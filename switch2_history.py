@@ -25,7 +25,7 @@ KINDS = {
     "lan_restore": "Restore previous settings",
     "full_sequence": "Run full sequence",
     "loader_check": "Check loader",
-    "payload_send": "Send JS",
+    "payload_send": "Send",
 }
 
 _write_lock = threading.Lock()

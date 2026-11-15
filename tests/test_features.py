@@ -140,7 +140,7 @@ class HistoryTests(TemporaryFolder):
         self.assertEqual(len(switch2_history.filter_records(records, outcome="not_sent")), 1)
         self.assertEqual(len(switch2_history.filter_records(records, date=today)), 3)
         self.assertEqual(switch2_history.filter_records(records, date="1999-01-01"), [])
-        self.assertIn("SEND JS", switch2_history.summary(records[0]).upper())
+        self.assertIn(" Send ", switch2_history.summary(records[0]))
 
     def test_history_file_is_cut_back_past_its_size_limit(self):
         path = self.folder / "history.jsonl"

@@ -249,7 +249,7 @@ class SwitchGui:
         # Activity panel: requests the responder answered and DNS queries it refused.
         self.answered_count = 0
         self.blocked_count = 0
-        # Separate, explicit CivSwitch JS sender. Never auto-send on connect.
+        # Separate, explicit CivSwitch payload sender. Never auto-send on connect.
         self.inject_target_ip = tk.StringVar(value=self.switch_ip)
         self.inject_target_port = tk.StringVar(value=str(loader_port or 9026))
         self.inject_payload_path = tk.StringVar(value="")
@@ -397,7 +397,7 @@ class SwitchGui:
         label(title, "Switch 2 Offline Toolkit", bg=BG, size=17, weight="bold").pack(side="left")
         label(title, f"v{APP_VERSION}", bg=BG, fg=MUTED, size=10).pack(side="left", padx=(8, 0), pady=(5, 0))
         label(header, "Local DNS and HTTP responder for the Switch 2 connection test, "
-              "with a manual CivSwitch JS sender.", bg=BG, fg=MUTED, size=9).grid(row=1, column=0, sticky="w")
+              "with a manual CivSwitch payload sender.", bg=BG, fg=MUTED, size=9).grid(row=1, column=0, sticky="w")
         chip = card(header, bg=CHIP_BG, padx=12, pady=6)
         chip.grid(row=0, column=1, rowspan=2, sticky="e")
         self.status_dot = label(chip, "●", bg=CHIP_BG, fg=MUTED, size=9)
@@ -431,7 +431,7 @@ class SwitchGui:
         notice = tk.Frame(toolbar, bg=NOTICE_BG)
         notice.pack(fill="x")
         tk.Frame(notice, bg=AMBER, width=3).pack(side="left", fill="y")
-        notice_text = ("DEMO MODE  -  every adapter, check, firewall and LAN result is simulated, and Send JS "
+        notice_text = ("DEMO MODE  -  every adapter, check, firewall and LAN result is simulated, and Send "
                        "goes to a local test loader. Nothing on this PC or any console is changed."
                        if self.demo else
                        "⚠  Use the PC's Ethernet only. Disconnect Wi-Fi and VPN, and keep bridging and "
@@ -483,13 +483,13 @@ class SwitchGui:
         self.inject_payload_name = tk.StringVar(value="")
         self.inject_path_entry = entry(frame, self.inject_payload_name, state="readonly")
         self.inject_path_entry.grid(row=0, column=6, sticky="ew", ipady=5, padx=(0, 8))
-        self.inject_browse = button(frame, "Browse JS…", self.browse_payload)
+        self.inject_browse = button(frame, "Browse…", self.browse_payload)
         self.inject_browse.grid(row=0, column=7, padx=(0, 6))
         self.inject_library = button(frame, "Library…", self.open_library)
         self.inject_library.grid(row=0, column=8, padx=(0, 6))
         self.inject_check = button(frame, "Check loader", self.check_injector)
         self.inject_check.grid(row=0, column=9, padx=(0, 6))
-        self.inject_send = button(frame, "Send JS", self.send_payload, primary=True)
+        self.inject_send = button(frame, "Send", self.send_payload, primary=True)
         self.inject_send.grid(row=0, column=10, padx=(0, 6))
         self.inject_cancel_button = button(frame, "Cancel", self.cancel_injector)
         self.inject_cancel_button.grid(row=0, column=11)
@@ -806,7 +806,7 @@ class SwitchGui:
         if self.pending & {"lan", "renew", "firewall", "start", "stop", "preflight"}:
             return "Waiting for Windows to finish the current request."
         if not self.inject_payload_path.get():
-            return "Send JS: choose a .js or .py file with Browse JS or Library first."
+            return ""
         entry = find_payload(cached_library(), self.inject_payload_path.get())
         mismatch = self.firmware_mismatch(entry)
         if mismatch:
@@ -816,8 +816,8 @@ class SwitchGui:
         if problem is not None:
             name, state, _detail = problem
             badge = SETUP_STATES.get(state, SETUP_STATES["unknown"])[0]
-            return f"Send JS will re-check and refuse while {name} shows {badge}."
-        return "Send JS re-checks Ethernet, routes, isolation and the route to the Switch before connecting."
+            return f"Send will re-check and refuse while {name} shows {badge}."
+        return "Send re-checks Ethernet, routes, isolation and the route to the Switch before connecting."
 
     def next_step(self):
         """Guided setup: the next thing to do, from what the app can observe."""
@@ -1040,7 +1040,7 @@ class SwitchGui:
         lan_known = self.lan_ipv4 is not None and self.backup_saved is not None
         if lan_known and self.lan_ipv4.ip != self.host and self.backup_saved is False:
             self.cleanup_banner.configure(
-                text="All clear \u2014 server stopped, no GUI firewall rules installed, and the "
+                text="All clear: server stopped, no GUI firewall rules installed, and the "
                      "Ethernet profile is not applied. Safe to reconnect your normal network.", fg=ACCENT
             )
             self.cleanup_banner.grid()
@@ -1553,7 +1553,7 @@ class SwitchGui:
         self.wired_test_times[protocol] = stamp
         if len(self.wired_test_times) == 2:
             self.log(
-                f"Connection test confirmed — DNS request at {self.wired_test_times['dns']}, "
+                f"Connection test confirmed: DNS request at {self.wired_test_times['dns']}, "
                 f"HTTP reply at {self.wired_test_times['http']}."
             )
 

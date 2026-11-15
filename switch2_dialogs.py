@@ -400,7 +400,7 @@ class AdvancedSettingsDialog:
         self.strict_var = tk.BooleanVar(value=gui.strict_offline)
         strict_box = checkbox(panel, "Strict offline mode: Start server needs fresh passes of Ethernet, Default "
                                      "routes and Isolation, and the server stops if a later check fails or "
-                                     "cannot be read. (Check loader and Send JS always need them.)",
+                                     "cannot be read. (Check loader and Send always need them.)",
                               self.strict_var, wraplength=640)
         strict_box.pack(anchor="w", fill="x", pady=(2, 0))
         if not can_edit:
